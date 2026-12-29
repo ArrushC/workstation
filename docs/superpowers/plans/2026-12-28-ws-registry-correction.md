@@ -1,6 +1,6 @@
 # A failed replacement must not lose the last complete copy: scope and acceptance criteria (provisionally `ws` 0.3.1)
 
-**Status: on the branch `ws/0.3.1-registry-correction`, as a draft pull request, and not finished. The review found places where section 7 is not kept (C2 through the palette, above all); correcting them needs more lines and one more file than are approved, so the work stopped there. Not merged, not released, not pinned.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, and the answers in section 6; and added the requirements that are marked *(owner)*. On 2026-12-29 the owner approved the implementation up to an open pull request, and decided what section 7 says. **Section 7 goes before sections 1 to 6 where they differ.** What was built, run and found: `../specs/2026-12-22-ws-phase3-evidence.md`, "The correction 0.3.1".
+**Status: finished on the branch `ws/0.3.1-registry-correction`, as a draft pull request (#275), for the owner's final review. Not merged, not released, not pinned, on no host.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, and the answers in section 6; and added the requirements that are marked *(owner)*. On 2026-12-29 the owner approved the implementation up to an open pull request, and decided what section 7 says. **Section 7 goes before sections 1 to 6 where they differ, and section 8 before section 7.** What was built, run and found: `../specs/2026-12-22-ws-phase3-evidence.md`, "The correction 0.3.1" and "The correction 0.3.1, finished".
 
 **Why.** `../specs/2026-12-27-ws-registry-gap.md`: if a replacement fails for good after the old name is gone, `ws` deletes the last complete copy, and the next `ws open` begins a registry with one entry and reports success. It is in 0.2.0 and unchanged in 0.3.0. Whether Windows ever leaves that state is not known, and this correction does not claim to explain the gap of 2026-12-24.
 
@@ -158,3 +158,20 @@ Why status 1 and the array as it is: `jq` and the like go on reading the array, 
 **No normaliser of the frozen records had to change,** against what section 6 expected. In those four cases the existing tests hold the program to an expectation that was decided for it, and not to the Python's text, and none of the four has the temporary name in it. The records, their digests, those tests and T7 are untouched. What did change is the message of a run or benchmark whose record cannot be saved: it names `record.json`, and no longer a temporary file that is gone.
 
 **One thing is not as section 5, point 6, says.** `ws status` is mise's own command and says nothing about the index. `ws baseline status` and `ws reconcile` do.
+
+## 8. What was decided later on 2026-12-29
+
+The first review of the branch found places where section 7 was not kept. The owner decided on them in two rounds.
+
+| | Decision |
+|---|---|
+| **Size** | At most **600** lines, absolutely (400 and 460 before) |
+| **Files** | Also `palette/dispatch.rs`, for the refusal alone. `core/owned.rs` and `workspace/discover.rs`, not needed in section 7, are needed now |
+| **Recovery** | A command of `ws`, `ws baseline put-back <digest>`, in place of the shell text of section 7. It **copies** the candidate and leaves it where it is; a person removes it. Nothing is rolled back by itself |
+| **What gets the name** | The file that was made for it, and only if it has the bytes that were chosen. What Linux cannot rule out is reported, and is the owner's to accept in the final review |
+| **C2** | Holds for the palette too, and where the state of the index cannot be told (a directory that is away or cannot be entered). In healthy states both variables do what they did |
+| **Dotfiles** | What cannot be put in place is kept in `dotfiles/kept` in the state directory, private, and not where mise would copy it from. A person's work on a conflict stays until it is written |
+| **A project by a word** | Only with a registry that could be read; otherwise nothing is opened or written |
+| **Left as they are, and documented** | Findings 17, 23, 24, 26, 27 and 29 of the first review |
+
+Two answers differ from what the program did before 0.3.1. `ws reconcile` changes nothing where the state directory lies inside a directory that mise copies whole. And a dotfile that is saved while it is written stays, which is an error of the write.

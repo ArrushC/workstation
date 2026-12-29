@@ -1397,7 +1397,7 @@ The pin of 0.3.0 (#270) was merged as `7414b570`, and the owner accepted and clo
 
 ## The correction 0.3.1 (2026-12-29): built and reviewed, not finished
 
-The plan with the owner's decisions: `../plans/2026-12-28-ws-registry-correction.md`. Branch `ws/0.3.1-registry-correction`, draft pull request #275. **It is not ready to be merged:** the review found places where it does not do what was decided. They are listed below. To correct them takes more than the approved 400 lines and one file that was not approved, so the work stopped there, as agreed.
+The plan with the owner's decisions: `../plans/2026-12-28-ws-registry-correction.md`. Branch `ws/0.3.1-registry-correction`, draft pull request #275. *(This section is of the first round and stays as it was written; how it ended is in "The correction 0.3.1, finished", below.)* **It is not ready to be merged:** the review found places where it does not do what was decided. They are listed below. To correct them takes more than the approved 400 lines and one file that was not approved, so the work stopped there, as agreed.
 
 ### What came first
 
@@ -1504,3 +1504,159 @@ The draft is no approval of itself: nothing of it is on the branch. If it is app
 - Anything on RHEL, or on a file system in a network.
 - A whole update under Windows, and the deployment of 0.3.1 itself.
 - The draft of the corrections on Windows. It was compiled for it and clippy finds nothing, but none of its tests has run there. The third reader found one that would have failed (the seam that makes a replacement and reports a failure undid it at the second try); that is corrected by reading alone.
+
+## The correction 0.3.1, finished (2026-12-29)
+
+The owner approved the corrections of the section above, `palette/dispatch.rs` for the refusal, and at last at most **600** lines (220, 400 and 460 before). Pull request #275 is a draft. **Nothing is merged, released, pinned or on a host.**
+
+### What came first
+
+| | |
+|---|---|
+| A draft in a scratch directory | Written **before** the tests, as in the first round: it measured the size, and two design readers read it. It was never on the branch |
+| `242b9626`: the tests of what the first review found | Red in CI as foretold (run 52613289524): 52 tests by name on Linux, 48 on Windows. The names are the same but for six that only Unix has and two that only Windows has |
+| `2db224f3`, `453dcd9c`: the corrections, 594 and 595 lines | |
+| `57981f9d`: the tests of what the two final reviews found | Red (run 52618870702). Linux: the 6 foretold. Windows: the 7 foretold **and 7 more**, below |
+| `7401645f`: the tests of what the same two found in the corrections of that | Red (run 52622551588). Linux: 11, which are the 6 before and 5 new ones. Windows: 17, which are the 14 before and 3 new ones. All foretold |
+| `19fadfec`: three tests that were wrong on Windows, and one more for what that run found in the program | |
+| `5b8054ee`: the corrections of all that, 596 of 600 lines | |
+| `45b8314f`: the tests of what both readers asked about its last two changes | Run 52626731745. Linux green. Windows: 1,093 passed, and 2 failed: the question of the readers, and one test that was wrong (below) |
+| `5895afdc`: that test | |
+| `48a2bf45`: the correction, **598 of 600 lines** | Green (run 52631027888): Linux 1,259 passed, Windows 1,122, none failed |
+| `ec1a981b`: `cli.rs` as it was | `5b8054ee` had changed a comment in a file that is not among the approved ones; taken back. No line of the program changes. That comment (on `baseline`) is slightly out of date now: the look at the index comes before the two variables |
+
+Four unit tests in `core/fs.rs` and one in the palette came together with the code that they test. Tests of the first round that ran the printed shell commands were replaced, because the instruction to a person is another one now.
+
+### The design
+
+Two readers who took no part read the draft before anything of it was on the branch. Both called it sound; neither asked for a redesign.
+
+| Asked | Answer |
+|---|---|
+| Duplicated checks | Two were: a list looked at the registry twice, and a digest was worked out in two places. Both are one now. The refusal is asked at more than one place on purpose: a session can be older than the interruption |
+| Overlapping recovery | Yes. A shell text for each system, a second one for a recovery stopped halfway, and a check of its result. One command of `ws` replaces all of it (below) |
+| Abstractions, and what belongs elsewhere | The lookup of a leftover and of the recovery stay in `core/fs.rs`, for the registry and the index alike. Taken there: the listing that never returns a part, and the question whether a path leads nowhere |
+| Not taken | To put kept dotfiles into the backup sets: 50 are kept, so a person's work could be pruned away. To leave a kept file where it was first written: that is finding 25 |
+
+The first reader advised to ship the shell text in 0.3.1 and the command in a later release. The command was built all the same: the text could not keep what finding 28 asks for. The second reader found the command the better of the two for 0.3.1.
+
+### Recovery: finding 28
+
+`ws baseline put-back <digest>` serves the registry and the index. Under the lock it reads the files that lie there, takes the one whose bytes have that digest and are whole, and writes **those bytes** into a file of its own. That very file gets the name, only if nothing has it. The place is read again afterwards. What was copied from stays.
+
+| Two valid registries, two valid indexes; another program of the same account acts right before the copy gets its place | Linux | Windows |
+|---|---|---|
+| Another file takes the copy's name | Refused, nothing there; the same command works again | The same |
+| The copy is removed | Refused, nothing there; the same command works again | The same |
+| The copy is moved, and another file has its name | The chosen one is there | The chosen one is there |
+| **The copy itself is written to** | **The other content is there. Status 1: "another program changed it while it was replaced. Look at it before ws is used"** | Not let: nobody else can open it for writing |
+| Something comes to the place first | Refused, and it stays | Refused, and it stays |
+
+So the *choice* cannot be exchanged any more: what is installed was read, compared and written by the same process, and there is no retry in a recovery. What is left is Linux alone, and needs a process of the same account that finds a file with a random name within the few milliseconds of its life and writes to it. No `ws` does that, of any version: each writes only to names that it made itself. Such a process could as well write to the registry a moment later.
+
+### Replacement: finding A
+
+Windows renames the file by the handle that made it, and that handle lets nobody else write to it. What has its *name* by then is no matter, and neither is a second of retries. Linux has no such call that also replaces something. It looks at the identity, renames by name, and asks the system which file has the place. A file that slips in between these two calls gets the place, is noticed, and is an error; what was to be written is kept, whole. To close the gap would take `renameat2(RENAME_EXCHANGE)`, which some file systems lack, and a second path for those.
+
+A temporary file whose *content* is changed while it keeps its identity: Windows does not let it happen. On Linux it is noticed after the rename, as above. A target that disappears right before the last look is an error, and the new file is kept.
+
+### The wrong project: finding 19
+
+`omega` is recorded for a directory that nothing else knows; `omega-two` is found by the search. While the registry is away, unreadable, a link to a place that is away, or goes and comes back during the lookup, `ws open`, `--cd`, `resume <word>` and `resume --note` refuse, and `omega-two` is not touched. Everything takes its directories from one look at the registry. A picked row opens the directory that it was listed from. When the registry changes between the lookup and the write, the one that was meant is recorded, or, where its name is another directory's by then, nothing is.
+
+### Kept dotfiles: finding 25
+
+`dotfiles/kept` in the state directory, private. With the real mise 2026.12.0 in a closed world, for a file inside a directory entry:
+
+| The write ended | Where the copy is | `dot add --changed` | `dot apply` | `dot add <directory>` |
+|---|---|---|---|---|
+| Failed, the old file gone (source or live file) | `kept` | stays there | stays there | stays there |
+| Killed, or killed halfway: a source | At the top of the checkout, where `git status` shows it | nothing | nothing | nothing |
+| Killed, or killed halfway: a live file | Beside the live file | nothing | nothing | **Copied into the repository** |
+
+The last cell is the one way that is left. A rename needs the same file system, and a process that is killed cannot tidy up, so it cannot be prevented without another place for each file system. The command is typed by a person and names the directory; no `ws` command and no update runs it. README says to delete the file first.
+
+Also tested: `kept` on another file system, missing, a file, a link, a dangling link, below a directory that is closed, and full. The first copy goes only when the second is whole; otherwise it stays, and the message names it. A state directory that lies inside what mise copies stops `ws reconcile` before it writes (new: it still lists).
+
+### What the two final reviews found
+
+Two more readers, one for replacement and recovery, one for commands, concurrency and compatibility. Both: to be merged after small corrections. Both then read the corrections, and what was corrected of those. **Their last word, both, on the source as it is on the branch: it can be merged, and there is no new fault.** They read and ran nothing.
+
+| | What happens | Severity | |
+|---|---|---|---|
+| a1 | The registry goes after it was read, under the lock: another one with a single entry was begun | Medium, unlikely | Corrected: what was read is kept, and the state is interrupted |
+| a2, b2 | `ws resume` did not say that its list may be incomplete where the state directory is away or the registry cannot be used | Low to medium | Corrected. **Left:** `--json` ends with 0 for a registry that is there and cannot be used, because a frozen record holds that |
+| a3 | A dotfile that is saved while ws writes it, or while Windows tries again, was overwritten; no backup had it | Medium, unlikely | Corrected: it stays, and that is an error |
+| a4 | The index goes, with nothing beside it, while a store has it open: another was begun, and the stored contents were removed | Low | Corrected, as a1 |
+| a5 | A recovery that fails for the registry and for the index gave the second reason alone | Low | Corrected |
+| a6 | An editor that crashes leaves its own file of what was not saved; it was removed with the merge | Low | Corrected |
+| b1 | The registry is away for an instant between two looks: a word could name another project | Low, wrong project | Corrected |
+| b3 | On a host where an older `ws` still runs, the command is unknown, and that `ws` removes the stored contents | Low to medium | The message says both; README has the command by way of the pinned program. An older `ws` cannot be changed |
+| a7 | After Ctrl-C or a kill in the editor the work stays in `kept`, and nothing names it. Nothing lists or empties `kept` | Low | README |
+| a8, b10 | On Linux without hard links or `/proc` the command cannot work, and says so | Low | README has the way by hand. About 5 lines |
+| a9 | While Windows reads the target back, a program that opens it without sharing can be refused for a moment | Very low | Accepted |
+| b4 | **An index that is there and cannot be read stops nothing when one of the two variables is set,** as today | Low | For the owner: 1 to 2 lines |
+| b5 | `ws apply -n` is refused too | Trivial | Accepted (finding 17) |
+| b8 | An index that goes while the editor of `ws edit --apply` is open: mise applies | Low | Deferred: mise has the control by then |
+| b9 | With no home known, but a state directory named by a variable, the refusal is not asked | Very low | Deferred, 1 line |
+| b11 | A warning said twice; a first write of over 1.5 s called interrupted; the lock of the index not had for 30 s | Trivial | Accepted |
+
+**What they found in the corrections:**
+
+| | What happens | Severity | |
+|---|---|---|---|
+| c1 | The registry is changed by something else while it is written, and is gone at the next try: another one was begun, and that was called a success | Medium, very unlikely | Corrected: refused. **Left:** what was read before is not kept there, and the next `ws open` begins anew, as the message says |
+| c2 | The live dotfile is saved while a merge writes the repository's file, which comes first: it was overwritten, and no backup had it | Medium, unlikely | Corrected: it stays, and the message says what was written already |
+| c3 | The registry is gone for an instant between two questions about it: it was called something that is no file, and was not waited for | Very low | Corrected. **Left:** the same for a registry that is a link |
+| c4 | An editor's directory that cannot be listed was removed with what is in it | Very low | Corrected |
+| c5 | A state directory below a file: a warning that nothing had before | Trivial | Corrected |
+| c6 | An index vanishes while a store has it open, and an older leftover lies beside: what was open is not kept as well | Low | **Tried and taken back:** while the index is interrupted nothing may be written into the store, and a test holds that |
+| c7 | `mise dot apply --force` runs after the last look: a dotfile saved in that time is overwritten | Medium, unlikely | mise has the control by then (finding 20). Documented |
+| c8 | A file that a plan deletes, saved after the last look, is deleted: the backup has the version before | Very low | Deferred, 1 to 2 lines |
+| c9 | An index that a person removes on purpose while a `ws` has it open comes back as a leftover, and everything refuses until that is moved away | Low, safe | Accepted; README: end open sessions first |
+| c10 | **On Windows each further try reads the target right before the rename.** A program that scans every file as it is closed could make each of them fail for the whole second. Then nothing is changed, and it is said | Not known | Every try has the shape now that the first one of the registry has had since 0.2.0. To be shown on such a machine before a release: about 100 writes each of `ws open --cd` and `ws reconcile` |
+| c11 | Two texts: the error for an unknown action of `ws baseline` does not name `put-back` (an accepted test holds its text), and a message can name a kept file in a directory that is removed right afterwards (the start of a merge, no person's work) | Trivial | Accepted |
+
+`ws edit -n` was asked about again: the pinned mise has no such option. The palette's rows that open a file open only a person's own.
+
+### What the first run on Windows found
+
+`57981f9d` was the first push whose Windows job ran the corrections to its end. Seven tests failed there that nobody had foretold:
+
+| | Why | |
+|---|---|---|
+| Two about a state directory that is a file (`t14_…`, `a_state_directory_that_cannot_be_used_is_refused`) | **The program.** Windows answers with another error than Linux when a file is listed as a directory, so ws said that nothing can be told of it, in place of what is wrong. It refused all the same | Corrected. `nothing_lies_beside_a_name_below_a_file` shows the same fault on Linux too |
+| Two about a person's work on a conflict | **The program:** the path in the message had both kinds of slashes. The file was where it belongs | Corrected |
+| Two in `tests/replacement.rs` | The tests: they made their change again at each of the retries that only Windows has | The change is made once |
+| One in `core/fs.rs` | The test: it compared the short and the long form of the temporary directory's name | It compares what both lead to |
+
+**A link of the other kind.** Both readers then read these small changes too, and both came to the same question, which only Windows could answer. A link to a directory can be made there as one to a file (`mklink` without `/D`). Windows says of it that it cannot be listed, with the error of a file in the place of a directory, and that it is no directory; a file behind it is found by its name all the same. So the lookup said that nothing lay there. **No command was misled:** each asks first whether the state directory leads anywhere, and for such a link the answer is no. The tests of the registry and of the index behind such a link were green before the correction. The lookup asks the same now, and says that it cannot be told. The first idea for the correction, to ask whether it is a directory, would not have worked; the run showed that. Both readers have read the correction: it is right, and their verdict stands for the source as it is on the branch. **Left, very low, Windows only, and only with such a link:** a list says that it is incomplete, and `ws resume --json` ends with 1, although the registry behind the link could be read (0.3.0 listed it, and refused to open anything there as well); and `put-back` says that no file has that digest.
+
+The second test that failed in that run had never got to its last case on Windows, because an earlier case had failed before. There the stand-in for the editor moved its own file away and then looked for it once more. The test was wrong; it makes the second start fail in another way now, and expects the same.
+
+### Findings 20 and 22
+
+Everything that a person makes of a conflict is written in `kept/resolve-…` and stays there until it is in its place. That holds when the index is interrupted in the editor or after it, for a "no", an editor that ends in failure or cannot be started again, a disk that refuses, and a file that changed meanwhile. Each says where it is. Once mise runs (`dot apply`, `dot edit`, `dot add`) `ws` controls nothing until mise calls the hook: the hook before an apply stops that one, `dot edit` and `dot add` have none.
+
+The warning that a kept index stops the clean-up of stored contents names that file and the number of contents. No message shows what is in a kept file, a digest of a content, or a key.
+
+### What was run
+
+| | Result |
+|---|---|
+| The whole Linux suite, here | 1,174 passed, none failed. Clippy finds nothing for Linux or Windows |
+| CI | Run 52631027888 on `48a2bf45`: Linux 1,259 passed, Windows 1,122, none failed, first attempt. Lint and the comparison with the released versions green |
+| **Deliberate breakages** of the final program | 130, each noticed by the test that was foretold for it. What the last correction changes shows on Windows alone: there its test was red before it |
+| The line gate | In a scratch copy: 600 lines taken, 601 refused, and so is a change that is 600 only before it is formatted |
+| The release build | None of the names of the seams is in it, and `WS_DEBUG_REPLACE` does nothing in any of its five forms. In the debug build four of them act visibly; the fifth (replaced, and a failure said all the same) ends well, as it should |
+| An update of a scratch host with an interrupted index (the real `tasks/update`, the real mise 2026.12.0) | Stopped before the dotfiles with none, each and both of the variables set. By then the checkout is the pulled one and `miserc.toml` is written; the dotfiles, the tools and the state are as they were. After `put-back` the same update runs to its end |
+| The released 0.1.19, 0.2.0 and 0.3.0, alone and in turn with this build | The same files (times and ids aside; 0.1.19 makes no lock file) and the same words from six commands that only read. On an interrupted state each of them begins a registry with one entry and removes the three stored contents. After `put-back` each goes on with all four entries |
+
+**Why the numbers differ.** Here only the tests of the crate `ws` run, each in a process of its own: 1,174. CI runs `cargo test --workspace`, which is the same 1,174, 53 of `wsdev` and 3 documentation tests; when they pass, it runs the 29 tests of the lock and of the race reference once more against the released 0.1.19. Together 1,259 on Linux. A red run lacks those 29. Windows has fewer tests, because more are for Unix alone (permissions, signals, links) than for Windows alone.
+
+### Not shown, and what is left
+
+- A disk that is really full: the test's seam says so instead. A process that is killed *while* it writes, on Windows. A rename by handle on a network share. Anything on RHEL.
+- An empty mount point looks like a new host and is taken for one.
+- `ws` 0.1.19 and older take no lock on the registry: they are excluded by none of this.
+- The test of run records that failed once stays as it is (section above).

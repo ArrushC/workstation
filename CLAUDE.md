@@ -137,8 +137,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   be backed up, the pinned binary missing, not installable, not startable or killed, and on
   Windows `pwsh` not starting (`|| exit /b 3`). `WS_NO_BACKUP=1` is the way past for one run;
   `WS_BACKED_UP=1` skips it: wsa and reconcile set it after backing up themselves (and stopping
-  if they can't). Neither is a way past an interrupted baseline index (0.3.1, `store::refuses`,
-  asked before both).
+  if they can't). Neither is a way past an interrupted baseline index or a state directory that can't
+  be looked at (0.3.1, `store::refuses`, asked before both).
 - The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
   snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
   baseline.ps1` are copies of `crates/ws/src/hooks/` (`check_ws_hooks`), and the two
@@ -662,10 +662,22 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   registry or the baseline index missing with such a file beside it (0.2.0's `.ws-tmp-<pid>` too)
   is *interrupted*, never "none yet": writers refuse under their lock, lists warn and end with 0,
   `ws resume --json` ends with 1, a reader looks again for 1.5 s (`registry::look`) and completion
-  neither says nor waits. A directory that can't be listed is no "there are none". `ws` never
-  chooses, restores or removes a candidate; it reads each with a limit and prints a command
-  (`fs::to_put_back`) that puts exactly that content at exactly that name, over nothing. The tests
+  neither says nor waits. A directory that can't be listed is no "there are none" (`fs::entries`), and a
+  registry or index that goes after it was read is not begun anew: what was read is kept as a candidate.
+  `ws` never chooses, restores or removes a candidate; it reads each with a limit and names the command,
+  `ws baseline put-back <digest>` (`fs::put_back`; the registry and the index, each under its lock): a
+  copy of exactly those bytes, never over anything, read again afterwards; the candidate stays. The tests
   run that command as printed, in a closed world: change its text only with them.
+- What gets the name is the file that was made, not what has its name by then: Windows renames it by its
+  own handle, which lets nobody else write to it; Linux links it through `/proc/self/fd` where nothing is
+  there, and over something it renames by name and then asks the system which file that was (a swap in
+  between is reported, not prevented). A retry (Windows, 1 s) only over nothing or over the same file.
+- Reconcile writes a source by way of the checkout's root and a deployed file beside itself, and keeps what
+  could not be put in place in `<state>/dotfiles/kept` (0700): never leave a copy in a directory that mise
+  copies whole. A file saved while it was written stays (`fs::atomic_write_by`). A person's work on a
+  conflict lies in `kept/resolve-*` until it is written; every way out of a merge keeps or names it.
+- A project named by a word is looked up only with a registry that could be read (`registry::opened`):
+  without its entries an exact name can match another project in part.
 - While the baseline index is interrupted nothing changes a managed dotfile, its source, the index or
   a blob: `store::refuses` has to be asked first *and* right before each change (a session can be older
   than the interruption). A new command, key, option or palette action that writes one asks it too. Blob cleanup
