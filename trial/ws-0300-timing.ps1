@@ -182,11 +182,16 @@ if ($PSCmdlet.ParameterSetName -eq 'Remove') {
             # Right before every attempt, the later ones too: this process goes to stand in the directory
             # that the entry is in, and then the whole way is looked at, from the entry up to the drive.
             # While a process stands in a directory, Windows lets nobody move or remove that one or one
-            # above it; and only an empty directory can be made a link where it is, which these are not.
-            # So none of them can become one between the look and the deletion. What is left: a program
-            # that may write here could put a link in place before the first of these two steps, take it
-            # away before the second, and put it back before the deletion. (An entry that is itself
-            # replaced by a link does no harm: the link is removed, and not what it leads to.)
+            # above it, so none of them can be exchanged for a link between the look and the deletion.
+            # (An entry that is itself replaced by a link does no harm: the link is removed, and not
+            # what it leads to.)
+            # WHAT IS LEFT is a program that may write here and that acts between the look and the
+            # deletion. It could empty the directory that the entry is in and make that a link where it
+            # is. Or, with a link in place before the first of these two steps and gone before the
+            # second, put it back. Then what has the entry's name where the link leads is removed, one
+            # file or one empty directory; and if the link is still there, the next look ends this.
+            # To close that takes calls that .NET does not have: opening each entry without following a
+            # link, and deleting it by that handle.
             $found = ''
             try {
                 [IO.Directory]::SetCurrentDirectory([IO.Path]::GetDirectoryName($entry.FullName))
