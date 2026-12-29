@@ -2170,3 +2170,68 @@ fn nothing_private_is_shown_of_what_is_kept() {
     assert!(ended.err.contains("whole, 6 entries"), "{ended:?}");
     assert!(!shown(&ended), "{ended:?}");
 }
+
+/// A merge writes the repository's file and then the live one. What a person saves in the live one while the
+/// first is written is in no backup: it stays, and the merge says how far it came.
+#[test]
+fn what_is_saved_during_the_first_write_of_a_merge_stays() {
+    let place = edited("between-writes");
+    let first = place.world.checkout().join("dotfiles/both");
+    let late = [("WS_DEBUG_REPLACE", "late:mise/dotfiles/both")];
+    let merge = ["reconcile", "--merge", "~/.both", "--yes"];
+    let running = left::start(place.command(&merge, &late), "");
+    while first.exists() {
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    place.world.write("home/.both", "saved meanwhile\n");
+    let ended = running.finish();
+    let live = std::fs::read_to_string(place.world.home().join(".both")).unwrap();
+    assert_eq!(live, "saved meanwhile\n", "{ended:?}");
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    assert!(ended.err.contains("it was changed"), "{ended:?}");
+    assert!(ended.err.contains("Already written: "), "{ended:?}");
+    assert!(ended.out.contains("restore:"), "{ended:?}");
+    assert_eq!(std::fs::read(&first).unwrap(), b"A\nb\nc\nd\nE\n");
+}
+
+/// A directory that an editor worked in and that cannot be listed may hold more than is known: it stays.
+#[cfg(unix)]
+#[test]
+fn a_merge_whose_directory_cannot_be_listed_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = edited("not-listed");
+    if left::reads_anything(&place.world.root) {
+        println!("not shown: this account is not held to permissions");
+        return;
+    }
+    place
+        .world
+        .write("home/.config/mise/dotfiles/both", "Z\nb\nc\nd\ne\n");
+    place.world.write("fake/ws-test-editor.exit", "3");
+    place.world.write("fake/ws-test-editor.hold", "20");
+    place.world.person(&["!key:alt-m:~/.both"], "\n\n");
+    let editor = [("WS_EDITOR", "ws-test-editor --look")];
+    let mut running = left::start(place.command(&["reconcile"], &editor), "\n\n");
+    let ready = place.world.root.join("work").join("ws-test-editor.ready");
+    while !ready.exists() {
+        assert!(
+            running.child.try_wait().unwrap().is_none(),
+            "no editor was opened"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let kept = place.dotfiles().join("kept");
+    let mut made = std::fs::read_dir(&kept)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    let dir = made.next().expect("a directory for the merge");
+    let own = dir.join(".both.merged.swp");
+    std::fs::write(&own, "not saved\n").unwrap();
+    let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+    mode(0o300).unwrap();
+    place.world.write("work/stop", "");
+    let ended = running.finish();
+    mode(0o700).unwrap();
+    assert_eq!(std::fs::read(&own).unwrap(), b"not saved\n", "{ended:?}");
+    assert!(ended.err.contains(&dir.display().to_string()), "{ended:?}");
+}

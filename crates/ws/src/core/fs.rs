@@ -164,6 +164,8 @@ fn discard(temp: &Temp) {
              for one that is. Remove it: {path}"
         ));
     }
+    #[cfg(test)]
+    cut_short::removed();
 }
 
 /// The bytes of the ordinary file at `path` and which file it is. No link or other reparse point
@@ -710,11 +712,23 @@ pub(crate) mod cut_short {
         static CUT: RefCell<Option<(PathBuf, usize, io::ErrorKind)>> = const { RefCell::new(None) };
         static FULL: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
         static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static AFTERWARDS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     }
 
     /// Do `what` once, right after the next temporary file is whole.
     pub(crate) fn meanwhile(what: impl FnOnce() + 'static) {
         MEANWHILE.set(Some(Box::new(what)));
+    }
+
+    /// Do `what` once, right after the next temporary file is removed: before a writer reads anew.
+    pub(crate) fn afterwards(what: impl FnOnce() + 'static) {
+        AFTERWARDS.set(Some(Box::new(what)));
+    }
+
+    pub(crate) fn removed() {
+        if let Some(what) = AFTERWARDS.take() {
+            what();
+        }
     }
 
     /// Run `act`, for which only the first bytes of each new file in `dir` find room.

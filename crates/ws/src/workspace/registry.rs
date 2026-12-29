@@ -519,3 +519,76 @@ fn read_fingerprint(file: &Path) -> fs::Fingerprint {
         Err(_) => fs::fingerprint(file, None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WHEN: &str = "2026-01-01T00:00:00+00:00";
+
+    fn document(names: &[&str]) -> String {
+        let mut workspaces = serde_json::Map::new();
+        for name in names {
+            let entry = serde_json::json!({"path": format!("/p/{name}"), "opened": WHEN});
+            workspaces.insert(name.to_string(), entry);
+        }
+        serde_json::json!({"version": 1, "workspaces": workspaces}).to_string()
+    }
+
+    /// The registry is changed by something else while its replacement is prepared, and is gone when it is
+    /// read for the next try (Windows keeps the name of a removed file until the last handle is closed, so
+    /// that it need not be gone at the look before): it was there, so no other one is begun.
+    #[test]
+    fn a_registry_that_goes_between_two_tries_is_not_begun_anew() {
+        let dir = fs::Scratch::new("ws-registry-").unwrap();
+        let file = dir.0.join(lock::REGISTRY);
+        std::fs::write(&file, document(&["alpha", "beta"])).unwrap();
+        assert!(matches!(read(&file).0, Found::Whole(_)));
+        let to_remove = file.clone();
+        fs::cut_short::afterwards(move || std::fs::remove_file(&to_remove).unwrap());
+        let mut tries = Vec::new();
+        let mut meanwhile = |attempt| {
+            tries.push(attempt);
+            if attempt == 1 {
+                std::fs::write(&file, document(&["alpha", "beta", "other"])).unwrap();
+            }
+        };
+        let ended = record_at(
+            &file,
+            "gamma",
+            "/p/gamma",
+            WHEN,
+            &|_| Ok(()),
+            &mut meanwhile,
+        );
+        assert!(!file.exists(), "another was begun: {ended:?}");
+        assert!(ended.is_err());
+        assert_eq!(tries, [1]);
+    }
+
+    /// The name goes and comes back, again and again: that is never something there which is no file (it
+    /// would not be waited for).
+    #[cfg(unix)]
+    #[test]
+    fn a_registry_that_is_gone_for_an_instant_is_not_called_something_else() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = fs::Scratch::new("ws-registry-").unwrap();
+        let (file, aside) = (dir.0.join(lock::REGISTRY), dir.0.join("aside"));
+        std::fs::write(&file, document(&["alpha"])).unwrap();
+        let is_over = AtomicBool::new(false);
+        let wrong = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    std::fs::rename(&file, &aside).unwrap();
+                    std::fs::rename(&aside, &file).unwrap();
+                }
+            });
+            let is_wrong =
+                |it: &Found| matches!(it, Found::Refused(why) if why.contains("not a file"));
+            let wrong = (0..5_000).filter(|_| is_wrong(&read(&file).0)).count();
+            is_over.store(true, Ordering::Relaxed);
+            wrong
+        });
+        assert_eq!(wrong, 0);
+    }
+}

@@ -1703,3 +1703,58 @@ fn nothing_that_is_in_a_kept_file_is_shown() {
         assert!(!ended.err.contains(MARK), "{ended:?}");
     }
 }
+
+/// A registry that this program cannot use, but whose directories are known all the same, comes and goes
+/// while the projects are listed: a list without them says that it is incomplete.
+#[cfg(unix)]
+#[test]
+fn a_list_without_what_the_registry_knows_says_so_while_that_comes_and_goes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (place, _) = two_that_begin_alike("comes-and-goes");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(place.registry()).unwrap()).unwrap();
+    for entry in doc["workspaces"].as_object_mut().unwrap().values_mut() {
+        entry["opened"] = serde_json::json!(1); // (not text: it is not used)
+    }
+    std::fs::write(place.registry(), doc.to_string()).unwrap();
+    // (One that was to replace it: so a look that finds nothing waits.)
+    let beside = place.state.join(".workspaces.json.ws-tmp-77");
+    std::fs::copy(place.registry(), beside).unwrap();
+    let list = || place.ws(&["open", "--list"], &[]);
+    let is_known = |ended: &Ended| ended.out.contains("elsewhere");
+    let ended = list();
+    assert!(is_known(&ended) && ended.err.is_empty(), "{ended:?}");
+    let aside = place.state.join("aside");
+    let is_over = AtomicBool::new(false);
+    let mut wrong = Vec::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_over.load(Ordering::Relaxed) {
+                std::fs::rename(place.registry(), &aside).unwrap();
+                std::fs::rename(&aside, place.registry()).unwrap();
+            }
+        });
+        for _ in 0..60 {
+            let ended = list();
+            if !is_known(&ended) && !ended.err.contains("incomplete") {
+                wrong.push(ended);
+            }
+        }
+        is_over.store(true, Ordering::Relaxed);
+    });
+    assert!(wrong.is_empty(), "{} of 60: {:?}", wrong.len(), wrong[0]);
+}
+
+/// The state directory lies below a file: there is no registry, and nothing says that one is away.
+#[test]
+fn below_a_file_there_is_no_registry() {
+    let place = place("below-a-file");
+    let file = place.world.root.join("a-file");
+    std::fs::write(&file, "").unwrap();
+    for state in [file.clone(), file.join("state")] {
+        let set = [("WS_STATE_DIR", state.to_str().unwrap())];
+        let ended = place.ws(&["open", "--list"], &set);
+        assert!(ended.ok() && ended.err.is_empty(), "{state:?}: {ended:?}");
+        assert!(ended.out.contains("alpha"), "{ended:?}");
+    }
+}
