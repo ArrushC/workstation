@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # notice-smoke.sh: the notice that is left of ws's Python (scripts/ws/ws.py, stage 2.8a) on a
 # given Python (ws-ci.yml: EL8's /usr/libexec/platform-python, 3.6, in an almalinux:8
-# container), in front of a given ws binary (there: the released 0.2.0, its archive checked by
-# SHA-256) and of a stand-in. Everything runs in a scratch directory, from a scratch working
-# directory, with `env -i`, a scratch HOME and a PATH of stand-ins and the system's own
-# directories. Checked: the notice's line and the binary's own answer, as the binary gives it
-# started directly; the words passed whole (spaces, an empty one, a dash, `--`, non-ASCII);
+# container), in front of a given ws binary (there: the release that the checkout pins, verified
+# by scripts/ws-pinned-release.py) and of a stand-in. Everything runs in a scratch directory, from
+# a scratch working directory, with `env -i`, a scratch HOME and a PATH of stand-ins and the
+# system's own directories. Checked: the notice's line and the binary's own answer, as the binary
+# gives it started directly; the words passed whole (spaces, an empty one, a dash, `--`, non-ASCII);
 # WS_OUT and WS_SHELL passed on, WS_SELF and WS_NATIVE not; the refusals (no pointer,
 # WS_SELF, the hand-off count).
 #
