@@ -20,6 +20,7 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'only on a GitHub-hosted runner' }
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5) { throw 'only with Windows PowerShell 5.1' }
+[void][Reflection.Assembly]::LoadWithPartialName('System.IO.Compression')
 [void][Reflection.Assembly]::LoadWithPartialName('System.IO.Compression.FileSystem')
 $env:PSModulePath = Join-Path $PSHOME 'Modules'
 
