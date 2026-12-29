@@ -1161,6 +1161,7 @@ fn what_was_made_of_a_conflict_outlives_a_failure_after_it() {
         ("the editor", "--resolve", "3", by_hand, "\n\n", "", true),
         ("nothing", "--look", "3", by_hand, "\n\n", "", false),
         ("half of it", "--resolve", "0", half, "n\n\n", "", true),
+        ("again", "--resolve", "0", half, "y\n\n", "", true),
     ] {
         let place = edited(&format!("made-{}", what.replace(' ', "-")));
         place
@@ -1172,6 +1173,20 @@ fn what_was_made_of_a_conflict_outlives_a_failure_after_it() {
             .world
             .write("fake/ws-test-editor.export", "--resolve\tresolved.txt\n");
         place.world.write("fake/ws-test-editor.exit", status);
+        if what == "again" {
+            // (The editor is gone when it is to be opened a second time: on Unix with its directory,
+            // because there it is a link that leads out of the world.)
+            let (from, to) = if cfg!(windows) {
+                ("bin/ws-test-editor.exe", "bin/gone.exe")
+            } else {
+                ("bin", "gone")
+            };
+            let step = format!("move-away\t{from}\t{to}\n");
+            place.world.write("fake/ws-test-editor.between", &step);
+            place
+                .world
+                .write("fake/ws-test-editor.between-at", "--resolve\t1\n");
+        }
         let world = place.world.root.file_name().unwrap().to_str().unwrap();
         let editor = format!("ws-test-editor {editor}");
         let mut set = vec![("WS_EDITOR", editor.as_str())];
@@ -1182,6 +1197,8 @@ fn what_was_made_of_a_conflict_outlives_a_failure_after_it() {
         let ended = place.session(pick, typed, &set);
         let now = std::fs::read(place.world.home().join(".both")).unwrap();
         assert_eq!(now == before, what != "written", "{what}: {ended:?}");
+        let is_started = !ended.err.contains("could not start");
+        assert_eq!(is_started, what != "again", "{what}: {ended:?}");
         let kept = place.dotfiles().join("kept");
         let made: Vec<PathBuf> = std::fs::read_dir(&kept)
             .unwrap()

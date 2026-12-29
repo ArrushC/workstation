@@ -510,8 +510,9 @@ fn fill(mut file: &std::fs::File, data: &[u8], mode: Option<u32>) -> io::Result<
 
 /// Rename, replacing what is there. On Windows another program can hold one of the two files for a
 /// moment (endpoint protection opens what was written), which fails the rename with "access denied" or
-/// "sharing violation": those two, and only those, are retried for at most a second. It is tried again only where nothing is there now, or the file that was there
-/// before (`was`) and `still` says yes: what came meanwhile stays.
+/// "sharing violation": those two, and only those, are retried for at most a second. It is tried again
+/// only where nothing is there now, or the file that was there before (`was`) and `still` says yes: what
+/// came meanwhile stays.
 fn rename_over(
     temp: &Temp,
     to: &Path,

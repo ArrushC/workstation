@@ -877,9 +877,11 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
     let begun = fs::atomic_write(&path, &merged, Some(fs::PRIVATE));
     begun.map_err(fails).ok()?;
     let data = loop {
-        let is_fine = ui::edit(std::slice::from_ref(&path), editor)?.success();
+        let ended = ui::edit(std::slice::from_ref(&path), editor);
+        let is_fine = ended.is_some_and(|status| status.success());
         let question = "Conflict markers are still in the file. Edit again? (no aborts the merge)";
         // An editor that ended in failure may have left the file half written: that is not a resolution.
+        // (One that cannot be started leaves what was saved in it before.)
         let why = match std::fs::read(&path) {
             Ok(data) if is_fine && !diffs::has_conflict_markers(&data) => break data,
             Ok(_) if is_fine && ui::confirm(question, true) => continue,
