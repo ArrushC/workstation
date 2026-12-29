@@ -1,0 +1,39 @@
+name: trial-windows-timing
+# Never merged. This branch has a history of its own and four files: this one, the script that is
+# tried (trial/ws-0300-timing.ps1), what tries it (trial/trial.ps1), and .gitattributes. It shows
+# whether the script runs under Windows PowerShell 5.1, stops when it must, and removes what it made
+# and nothing else. Its figures are a hosted runner's, and say nothing of any other machine.
+on:
+  push:
+    branches:
+      - investigate/windows-timing-trial
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [run, stops, managed, cleanup]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: The branch has these four files, and one workflow
+        shell: powershell
+        run: |
+          $files = @(git ls-files)
+          $files
+          if (($files -join ' ') -ne '.gitattributes .github/workflows/trial-windows-timing.yml trial/trial.ps1 trial/ws-0300-timing.ps1') { throw 'other files' }
+          if (@(git config --get-all http.https://github.com/.extraheader).Count) { throw 'there are credentials in the checkout' }
+          exit 0
+      - name: Trial
+        shell: powershell
+        run: |
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File trial\trial.ps1 -Script trial\ws-0300-timing.ps1 -Part '${{ matrix.part }}'
+          exit $LASTEXITCODE
