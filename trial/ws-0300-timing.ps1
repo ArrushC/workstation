@@ -22,9 +22,12 @@ comes from Windows' own list of profiles; no variable of this window is asked):
      that are not counted and 100 that are, and the same number of `ws --version` to compare with;
   5. compares every file before and after those runs, and prints a report to be sent back.
 
-Only a run that ends with 0 counts. If the merge, the run with nothing to change, or one of those
-that are timed ends otherwise, or if a file changed meanwhile, the report says so and has no
-figures.
+Only a run that ends with 0 counts. If the merge, the run with nothing to change, or any run that
+the timer starts ends otherwise (one of the 5 that are not counted too), or if a file changed
+meanwhile, the report says so and has no figures.
+
+The figures: the median of the 100 times is the mean of the 50th and the 51st in order of size. The
+p95 is the 95th in that order (the nearest rank: 95 of the 100 took that long or less).
 
 What it does not do: install, update or activate anything; start mise, or the ws, hyperfine or
 Claude Code that are installed here; read or write your settings, your checkout or what ws keeps
@@ -98,19 +101,33 @@ function Get-ProgramOf($Process) { try { return [string]$Process.MainModule.File
 
 # Where this works: in the profile that Windows has on its list for this account. (Not TEMP or another
 # variable of this window; and GetFolderPath goes by USERPROFILE, so it is not asked either.)
-function Get-Base {
+function Get-ProfileTemp {
     $account = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
     $key = $machine.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$account")
     if (-not $key) { throw 'this account is not on the list of profiles of Windows' }
     $directory = [string]$key.GetValue('ProfileImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     if ($directory -notmatch '\A[A-Za-z]:\\[^%]+\z') { throw 'the list of profiles of Windows has no plain path on a drive for this account' }
-    $base = Join-Path ([IO.Path]::GetFullPath($directory)) 'AppData\Local\Temp'
-    if (-not [IO.Directory]::Exists($base)) { throw 'the profile of this account has no AppData\Local\Temp' }
-    return $base
+    return Join-Path ([IO.Path]::GetFullPath($directory)) 'AppData\Local\Temp'
 }
 
 function Test-Link([string]$Path) { return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) }
+
+# The first link from a path up to its drive, or nothing. What cannot be looked at is an error.
+function Find-Link([string]$Path) {
+    for ($on = New-Object IO.DirectoryInfo($Path); $on.Parent; $on = $on.Parent) { if (Test-Link $on.FullName) { return $on.FullName } }
+    return ''
+}
+
+# That directory, held to the same before anything is made in it and before anything is removed.
+function Get-Base {
+    $base = Get-ProfileTemp
+    if (-not [IO.Directory]::Exists($base)) { throw 'the profile of this account has no AppData\Local\Temp' }
+    if ($base.StartsWith('\\') -or (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($base))).DriveType -ne [IO.DriveType]::Fixed) { throw 'the Temp directory is not on a local drive' }
+    if ($base -match '["''`$]') { throw 'the path of the Temp directory has a character in it that the timer cannot be given' }
+    if (Find-Link $base) { throw 'there is a link on the way to the Temp directory' }
+    return $base
+}
 
 # Everything in a directory, itself first; a link is an error, and is never followed.
 function Get-Everything([string]$Top) {
@@ -136,10 +153,13 @@ if ($PSCmdlet.ParameterSetName -eq 'Remove') {
     $target = [IO.Path]::GetFullPath($Remove).TrimEnd([IO.Path]::DirectorySeparatorChar)
     $name = [IO.Path]::GetFileName($target)
     $kept = $null
-    if ([IO.Path]::GetDirectoryName($target) -ne (Get-Base)) { $kept = 'it is not directly in the directory that this script works in' }
-    elseif ($name -notmatch '\Aws-0300-timing-[0-9a-f]{8}\z') { $kept = 'its name is not one that this script gives' }
-    elseif (-not [IO.Directory]::Exists($target)) { $kept = 'there is no such directory' }
-    elseif (-not [IO.File]::Exists((Join-Path $target 'made-by-ws-0300-timing.txt'))) { $kept = 'the note that this script leaves in its directory is not there' }
+    try { $base = Get-Base } catch { $kept = $_.Exception.Message }
+    if (-not $kept) {
+        if ([IO.Path]::GetDirectoryName($target) -ne $base) { $kept = 'it is not directly in the directory that this script works in' }
+        elseif ($name -notmatch '\Aws-0300-timing-[0-9a-f]{8}\z') { $kept = 'its name is not one that this script gives' }
+        elseif (-not [IO.Directory]::Exists($target)) { $kept = 'there is no such directory' }
+        elseif (-not [IO.File]::Exists((Join-Path $target 'made-by-ws-0300-timing.txt'))) { $kept = 'the note that this script leaves in its directory is not there' }
+    }
     if (-not $kept) {
         $inside = $target + [IO.Path]::DirectorySeparatorChar
         $running = @(Get-Process | Where-Object { (Get-ProgramOf $_).StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
@@ -158,17 +178,31 @@ if ($PSCmdlet.ParameterSetName -eq 'Remove') {
     $left = 0
     foreach ($entry in ($files + $directories + @((New-Object IO.FileInfo($note)), (New-Object IO.DirectoryInfo($target))))) {
         if ($left -and ($entry.FullName -eq $note -or $entry.FullName -eq $target)) { continue }
-        # (Looked at again right before: nothing is removed through a link that was put there meanwhile.)
-        for ($on = $entry.FullName; $on.Length -ge $target.Length; $on = [IO.Path]::GetDirectoryName($on)) {
-            if (Test-Link $on) {
-                Show "KEPT, what is left of it: there is a link now: $on"
+        for ($try = 1; $try -le 10; $try++) {
+            # Right before every attempt, the later ones too: this process goes to stand in the directory
+            # that the entry is in, and then the whole way is looked at, from the entry up to the drive.
+            # While a process stands in a directory, Windows lets nobody move or remove that one or one
+            # above it; and only an empty directory can be made a link where it is, which these are not.
+            # So none of them can become one between the look and the deletion. What is left: a program
+            # that may write here could put a link in place before the first of these two steps, take it
+            # away before the second, and put it back before the deletion. (An entry that is itself
+            # replaced by a link does no harm: the link is removed, and not what it leads to.)
+            $found = ''
+            try {
+                [IO.Directory]::SetCurrentDirectory([IO.Path]::GetDirectoryName($entry.FullName))
+                $link = Find-Link $entry.FullName
+                if ($link) { $found = "there is a link now: $link" }
+            } catch { $found = "the way to it cannot be looked at: $($entry.FullName): $($_.Exception.Message)" }
+            if ($found) {
+                Show "KEPT, what is left of it: $found"
                 exit 3
             }
-        }
-        for ($try = 1; $try -le 10; $try++) {
             try { $entry.Delete(); break } catch {
                 # (The endpoint protection can hold a file for a moment.)
-                if ($try -eq 10) { $left++; Show "left: $($entry.FullName): $($_.Exception.Message)" } else { Start-Sleep -Milliseconds 200 }
+                if ($try -eq 10) { $left++; Show "left: $($entry.FullName): $($_.Exception.Message)" } else {
+                    [IO.Directory]::SetCurrentDirectory($base)
+                    Start-Sleep -Milliseconds 200
+                }
             }
         }
     }
@@ -178,13 +212,11 @@ if ($PSCmdlet.ParameterSetName -eq 'Remove') {
 }
 
 # --- the directory -------------------------------------------------------------------------------
-$base = Get-Base
-$drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($base))
-if ($base.StartsWith('\\') -or $drive.DriveType -ne [IO.DriveType]::Fixed) { throw 'the Temp directory is not on a local drive: nothing was made' }
-if ($base -match '["''`$]') { throw 'the path of the Temp directory has a character in it that the timer cannot be given: nothing was made' }
-for ($above = New-Object IO.DirectoryInfo($base); $above; $above = $above.Parent) {
-    if ($above.Parent -and (Test-Link $above.FullName)) { throw 'there is a link on the way to the Temp directory: nothing was made' }
+try { $base = Get-Base } catch {
+    Show "STOP: $($_.Exception.Message): nothing was made"
+    exit 3
 }
+$drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($base))
 $root = Join-Path $base ('ws-0300-timing-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 if ([IO.Directory]::Exists($root) -or [IO.File]::Exists($root)) { throw 'the new directory is there already' }
 $at = @{}
@@ -772,21 +804,30 @@ $copies = @([IO.Directory]::GetFiles((Join-Path $own 'copies'))).Count
 if ($copies -ne 1) { Stop-Here "$copies copies after the first merge instead of 1" }
 
 $before = Get-Seen
+# (No --ignore-failure: with it the timer says nothing at all of a warmup run that fails. Without it
+# the first run that fails, counted or not, ends the timer, and it writes no times.)
 $json = Join-Path $at.out 'times.json'
-$timerWords = '--style basic -N --warmup {0} --runs {1} --ignore-failure --input null --output pipe --export-json "{2}" "\"{3}\" claude-settings" "\"{3}\" --version"' -f $Warmup, $Runs, $json, $wsProgram
+$timerWords = '--style basic -N --warmup {0} --runs {1} --input null --output pipe --export-json "{2}" "\"{3}\" claude-settings" "\"{3}\" --version"' -f $Warmup, $Runs, $json, $wsProgram
 $timed = Start-Program $timerProgram $timerWords 240
 $after = Get-Seen
 [IO.File]::WriteAllLines((Join-Path $at.out 'before.txt'), $before, $Plain)
 [IO.File]::WriteAllLines((Join-Path $at.out 'after.txt'), $after, $Plain)
 [IO.File]::WriteAllText((Join-Path $at.out 'timer.txt'), $timed.Said, $Plain)
 Add-Line "timer: status $($timed.Status)"
-if ($timed.Status -ne 0) { Stop-Here 'the timer did not end well: there are no figures (its words are in out\timer.txt)' }
+if ($timed.Status -ne 0) {
+    # (Its words have a path in them, so only this much of them is repeated.)
+    if ($timed.Said -match "(claude-settings|--version)' terminated with (.+?) in ((?:the first )?(?:warmup|benchmark) (?:run|iteration \d+))") {
+        Stop-Here "the timer ended at a run that failed: $($Matches[1]), $($Matches[2]) in $($Matches[3]). There are no figures (its words are in out\timer.txt)"
+    }
+    Stop-Here 'the timer did not end well: there are no figures (its words are in out\timer.txt)'
+}
+if (-not [IO.File]::Exists($json)) { Stop-Here 'the timer wrote no times: there are no figures (its words are in out\timer.txt)' }
 $differ = @(Compare-Object $before $after)
 if ($differ.Count) { Stop-Here "SOMETHING CHANGED: $($differ.Count) lines differ (out\before.txt, out\after.txt), so these were not runs with nothing to change: there are no figures" }
 Add-Line "nothing written, renamed or touched: $($before.Count) entries (settings, record, $copies copy, lock, repository) the same in size, attributes, times, access and content"
 
 function Format-Ms([double]$Value) { return $Value.ToString('0.00', $Invariant) }
-# As for WSL: the median is the 51st of the 100 and "95%" the 96th, in order of size.
+# (Defined at the top. $Runs is 100: the 50th and the 51st stand at 49 and 50, and the 95th at 94.)
 function Get-Figures($Result, [string]$Name, [int]$Limit) {
     $runsOf = @($Result.measurements)
     if ($runsOf.Count -ne $Runs) { Stop-Here "${Name}: $($runsOf.Count) runs instead of $Runs" }
@@ -799,8 +840,10 @@ function Get-Figures($Result, [string]$Name, [int]$Limit) {
     $mean = ($times | Measure-Object -Average).Average
     $processor = ($runsOf | ForEach-Object { 1000 * [double]$_.time_cpu.value } | Measure-Object -Average).Average
     $square = ($times | ForEach-Object { ($_ - $mean) * ($_ - $mean) } | Measure-Object -Average).Average
-    $line = '{0}: mean {1} ms, median {2}, sd {3}, 95% {4}, min {5}, max {6}, processor {7}; {8} runs, statuses {9}' -f $Name, (Format-Ms $mean),
-    (Format-Ms $sorted[[Math]::Floor($Runs / 2)]), (Format-Ms ([Math]::Sqrt($square))), (Format-Ms $sorted[[Math]::Floor($Runs * 0.95)]), (Format-Ms $sorted[0]), (Format-Ms $sorted[-1]), (Format-Ms $processor), $Runs, $statuses
+    $median = ($sorted[$Runs / 2 - 1] + $sorted[$Runs / 2]) / 2
+    $p95 = $sorted[$Runs * 95 / 100 - 1]
+    $line = '{0}: mean {1} ms, median {2}, sd {3}, p95 {4}, min {5}, max {6}, processor {7}; {8} runs, statuses {9}' -f $Name, (Format-Ms $mean),
+    (Format-Ms $median), (Format-Ms ([Math]::Sqrt($square))), (Format-Ms $p95), (Format-Ms $sorted[0]), (Format-Ms $sorted[-1]), (Format-Ms $processor), $Runs, $statuses
     if ($Limit) { $line += "; $(@($times | Where-Object { $_ -ge $Limit }).Count) not under $Limit ms" }
     return @{ Line = $line; Mean = $mean; Each = (@($times | ForEach-Object { Format-Ms $_ }) -join ' ') }
 }
@@ -811,7 +854,8 @@ $merge = Get-Figures $results[0] 'claude-settings' $Objective
 $control = Get-Figures $results[1] '--version' 0
 Add-Line $merge.Line
 Add-Line $control.Line
-Add-Line "two runs, as in an update: $(Format-Ms (2 * $merge.Mean)) ms"
+Add-Line 'median: the mean of the 50th and 51st of the 100 in order of size; p95: the 95th; sd: of these 100'
+Add-Line "extrapolated, not measured: twice the mean is $(Format-Ms (2 * $merge.Mean)) ms. An update of the workstation on Windows starts this command twice; the rest of its path (cmd, mise where) was not run"
 Add-Line 'each run of claude-settings, in ms, in order:'
 Add-Line $merge.Each
 Add-Line 'each run of --version:'
