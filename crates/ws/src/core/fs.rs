@@ -347,8 +347,12 @@ pub(crate) fn leads_nowhere(path: &Path) -> bool {
 /// included. Of a directory that cannot be listed whole that is what is said (`Err`), and never
 /// "there are none".
 pub(crate) fn left_beside(path: &Path) -> Result<Vec<PathBuf>, String> {
-    let entries = entries(beside(path)).or_else(|error| match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Ok(Vec::new()),
+    let dir = beside(path);
+    let entries = entries(dir).or_else(|error| match error.kind() {
+        io::ErrorKind::NotFound => Ok(Vec::new()),
+        // (Windows says it also of a link to a directory that was made as one to a file. A file that
+        // lies there is found by its name.)
+        io::ErrorKind::NotADirectory if !leads_nowhere(dir) => Ok(Vec::new()),
         _ => Err(format!(
             "whether a file that was to replace it lies beside it cannot be told: {error}"
         )),
