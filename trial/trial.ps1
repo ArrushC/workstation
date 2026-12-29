@@ -101,6 +101,22 @@ function Get-Archives {
     if ((Get-Sum $a) -ne $sums.WsArchive -or (Get-Sum $b) -ne $sums.TimerArchive) { throw 'the archives are not the published ones' }
     return @('-WsArchive', $a, '-TimerArchive', $b)
 }
+# The same from a prompt without administrator's rights, as a person is to start it: runas gives a
+# program such a token, of the same account. What it says and its exit code come back in files.
+function Invoke-Ordinary([string[]]$Words) {
+    $place = Join-Path $temp ('trial-ordinary-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    [void][IO.Directory]::CreateDirectory($place)
+    $quoted = @($Words | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $lines = "@`"$ps51`" -NoProfile -ExecutionPolicy Bypass -File `"$Script`" $quoted >`"$place\said.txt`" 2>&1", "@>`"$place\code.txt`" echo %ERRORLEVEL%", "@ren `"$place\code.txt`" ended.txt"
+    [IO.File]::WriteAllLines("$place\start.cmd", $lines, (New-Object Text.ASCIIEncoding))
+    & runas.exe /trustlevel:0x20000 /machine:amd64 "cmd.exe /d /c $place\start.cmd" | Out-Null
+    for ($n = 0; $n -lt 480 -and -not (Test-Path -LiteralPath "$place\ended.txt"); $n++) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Path -LiteralPath "$place\ended.txt")) { return @{ Exit = -1; Text = 'it did not start, or did not end within two minutes'; Root = '' } }
+    $said = [IO.File]::ReadAllText("$place\said.txt") -replace "`r", ''
+    $root = ''
+    foreach ($line in ($said -split "`n")) { if ($line -like 'working in *') { $root = $line.Substring(11) } }
+    return @{ Exit = [int][IO.File]::ReadAllText("$place\ended.txt").Trim(); Text = $said; Root = $root }
+}
 function Get-StopLine([string]$Text) { return (($Text -split "`n") | Where-Object { $_ -match '^(STOP|KEPT|left)' } | Select-Object -First 1) }
 function Remove-Made([hashtable]$Of, [string]$What, [hashtable]$Hostile = @{}) {
     $gone = Invoke-It $Script @('-Remove', $Of.Root) $Hostile
@@ -268,6 +284,14 @@ switch ($Part) {
         Test-Control 'repo' @('WS_REPO') 'state\claude-settings\permissions.json' 0
         Test-Control 'home' @('USERPROFILE') '' 1
         Test-Control 'other-drive' @() '' 0 $work
+
+        # From an ordinary prompt: the run, and its cleanup.
+        $plain = Invoke-Ordinary @()
+        Check ($plain.Exit -eq 0 -and $plain.Text -match 'administrator: False' -and $plain.Text -match 'claude-settings: mean .*statuses 0x100') "the script itself, from a prompt without administrator's rights: exit $($plain.Exit): $(($plain.Text -split "`n") | Where-Object { $_ -match '^(Windows |claude-settings: mean|STOP|it did not)' })"
+        if ($plain.Root) {
+            $gone = Invoke-Ordinary @('-Remove', $plain.Root)
+            Check ($gone.Exit -eq 0 -and -not (Test-Path -LiteralPath $plain.Root)) "and its cleanup, from the same prompt: exit $($gone.Exit)"
+        }
 
         # What the script gives to what it starts, written down by a stand-in in ws's place.
         $archives = @('-TimerArchive', (Join-Path $ran.Root 'get\hyperfine-v2.0.0-x86_64-pc-windows-msvc.zip'))
@@ -530,17 +554,17 @@ switch ($Part) {
         Check ($ran.Exit -eq 3 -and $ran.Text -match '(?s)attempt 1.*swapped' -and $ran.Text -notmatch 'attempt 2' -and $ran.Text -match 'there is a link now' -and $gone -eq 0) "REGRESSION, the same with a directory above the one that is removed: exit $($ran.Exit); lost outside: $gone of $($listed.Count); $(Get-StopLine $ran.Text)"
         Restore-Made $made $moved ''
         # 5. A link on the way to the Temp directory, from the start.
-        $person = Join-Path $temp 'trial-person-b'; $real = Join-Path $work 'real-b'
-        [void][IO.Directory]::CreateDirectory($person); [void][IO.Directory]::CreateDirectory((Join-Path $real 'Local\Temp'))
-        $name = [IO.Path]::GetFileName((New-Made (Join-Path $real 'Local\Temp'))); $listed = Get-Listing $real
-        [void](New-Item -ItemType Junction -Path (Join-Path $person 'AppData') -Value $real)
+        $person = Join-Path $temp 'trial-person-b'; $behind = Join-Path $work 'real-b'
+        [void][IO.Directory]::CreateDirectory($person); [void][IO.Directory]::CreateDirectory((Join-Path $behind 'Local\Temp'))
+        $name = [IO.Path]::GetFileName((New-Made (Join-Path $behind 'Local\Temp'))); $listed = Get-Listing $behind
+        [void](New-Item -ItemType Junction -Path (Join-Path $person 'AppData') -Value $behind)
         $copy = New-Copy 'link-above' $elsewhere
         $ran = Invoke-It $copy @('-Remove', "$person\AppData\Local\Temp\$name") @{ TRIAL_PROFILE = $person }
-        $gone = @(Compare-Object $listed (Get-Listing $real)).Count
+        $gone = @(Compare-Object $listed (Get-Listing $behind)).Count
         Check ($ran.Exit -eq 3 -and $ran.Text -match 'KEPT, nothing was removed: there is a link on the way to the Temp directory' -and $gone -eq 0) "REGRESSION, a link on the way to the Temp directory, cleanup: exit $($ran.Exit); lost: $gone of $($listed.Count); $(Get-StopLine $ran.Text)"
-        $listed = Get-Listing $real
+        $listed = Get-Listing $behind
         $ran = Invoke-It $copy $archives @{ TRIAL_PROFILE = $person }
-        Check ($ran.Exit -eq 3 -and $ran.Text -match 'there is a link on the way to the Temp directory: nothing was made' -and -not $ran.Root -and @(Compare-Object $listed (Get-Listing $real)).Count -eq 0) "and the run itself: exit $($ran.Exit), nothing made: $(Get-StopLine $ran.Text)"
+        Check ($ran.Exit -eq 3 -and $ran.Text -match 'there is a link on the way to the Temp directory: nothing was made' -and -not $ran.Root -and @(Compare-Object $listed (Get-Listing $behind)).Count -eq 0) "and the run itself: exit $($ran.Exit), nothing made: $(Get-StopLine $ran.Text)"
         # 6. Between the look and the deletion that follows it.
         $there = New-Outside 'held'; $listed = Get-Listing $there
         $made = New-Made $temp; $moved = Join-Path $made 'home'
