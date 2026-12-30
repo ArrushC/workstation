@@ -21,6 +21,7 @@ env:
 jobs:
   # The tests of the findings, one after another, with what each of them saw.
   shown:
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -40,6 +41,7 @@ jobs:
 
   # Only for the corrected program: the whole suite, as ws-ci.yml runs it on Windows.
   stage:
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -102,3 +104,43 @@ jobs:
       - name: Every breakage is noticed
         shell: bash
         run: bash investigate/corrections/breakages.sh
+
+  # The script with which the endpoint protection of a PC would be measured, tried here, where there is
+  # none to speak of: that it does what it says, stops where it has to, and cleans up only after itself.
+  # And whether a file that OneDrive or the like keeps in step can still be written.
+  endpoint:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Build the candidate as a release is built, the stand-in for mise, and a debug build
+        shell: bash
+        run: |
+          target=x86_64-pc-windows-msvc
+          rustup target add "$target"
+          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --release --locked -p ws --bin ws --target "$target"
+          mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/broken"
+          cp "crates/target/$target/release/ws.exe" "$RUNNER_TEMP/release/ws.exe"
+          cargo build --release --locked -p ws --bin wsfake --target "$target"
+          cp "crates/target/$target/release/wsfake.exe" "$RUNNER_TEMP/release/stand-in.exe"
+          cp "$RUNNER_TEMP/release/stand-in.exe" "$RUNNER_TEMP/broken/stand-in.exe"
+          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --locked -p ws --bin ws --target "$target"
+          cp "crates/target/$target/debug/ws.exe" "$RUNNER_TEMP/broken/ws.exe"
+          ls -l "$RUNNER_TEMP/release" "$RUNNER_TEMP/broken"
+      - name: A synchronised file
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: investigate/corrections/cloud.ps1 -Programs "$env:RUNNER_TEMP\release"
+      - name: The rehearsal
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: investigate/corrections/endpoint/rehearse.ps1 -Script investigate/corrections/endpoint/ws-031-writes.ps1 -Release "$env:RUNNER_TEMP\release" -Broken "$env:RUNNER_TEMP\broken"

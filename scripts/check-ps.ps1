@@ -9,6 +9,9 @@ $settings = Join-Path $repoRoot 'PSScriptAnalyzerSettings.psd1'
 
 $targets = @(
     'bootstrap.ps1',
+    'investigate/corrections/cloud.ps1',
+    'investigate/corrections/endpoint/rehearse.ps1',
+    'investigate/corrections/endpoint/ws-031-writes.ps1',
     'scripts/install-nerd-fonts.ps1',
     'scripts/test-curl.ps1',
     'scripts/test-config-local.ps1',
