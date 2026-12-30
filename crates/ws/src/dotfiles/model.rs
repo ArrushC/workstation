@@ -443,8 +443,18 @@ pub fn key(path: &Path, home: &Path) -> Result<String> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What mise says to a unit test, which starts none.
+    pub(crate) static SAID: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
 /// `mise -C <home> dot status --json`, or why it could not be had.
 pub fn status() -> std::result::Result<Value, String> {
+    #[cfg(test)]
+    if let Some(said) = SAID.with_borrow(Clone::clone) {
+        return Ok(said);
+    }
     let argv = process::mise_argv(["dot", "status", "--json"]).map_err(|e| format!("{e:#}"))?;
     let out = match Command::new(&argv[0])
         .args(&argv[1..])
@@ -1167,6 +1177,85 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// mise says that a source is missing. Whether it was is told by what was read, each time the same: one that comes or
+    /// goes after that is a change, for whoever looks again.
+    #[test]
+    fn a_source_that_comes_back_meanwhile_is_a_change() {
+        for is_there in [false, true] {
+            let s = Scratch::new(&format!("comes-back-{is_there}"));
+            let source = s.repo().join("dotfiles").join("a");
+            s.write(&s.home().join(".a"), b"an edit\n");
+            if is_there {
+                s.write(&source, b"a\n");
+            }
+            let store = s.store();
+            let entries = [("~/.a", "dotfiles/a", "copy", "source_missing")];
+            let model = s.load(&store, s.status(&entries, &[]));
+            assert!(model.errors.is_empty(), "{:?}", model.errors);
+            assert_eq!(at_risk(&model.items[0]).is_some(), is_there);
+            if is_there {
+                std::fs::remove_file(&source).unwrap();
+            } else {
+                s.write(&source, b"a\n");
+            }
+            assert_eq!(at_risk(&model.items[0]).is_some(), is_there);
+            let (set, failed) = snapshot(&model, store.root()).unwrap();
+            assert_eq!(set.saved.len(), usize::from(is_there));
+            assert_eq!(
+                failed,
+                [(
+                    source,
+                    "it was changed meanwhile, or whether it was cannot be told".to_string()
+                )]
+            );
+        }
+    }
+
+    /// To keep the copies takes a while, and in it a person saves a file: the one that a copy was just made of, one
+    /// that was as it is in the repo, or that one's source. No copy has it, so it counts as one that failed.
+    #[test]
+    fn what_is_saved_while_the_copies_are_made_is_not_backed_up() {
+        for saved in [
+            None,
+            Some("home/.a"),
+            Some("home/.b"),
+            Some("home/.config/mise/dotfiles/b"),
+        ] {
+            let s = Scratch::new(&format!(
+                "copies-{}",
+                saved.unwrap_or("none").replace(['/', '.'], "-")
+            ));
+            for (name, live) in [("a", "an edit\n"), ("b", "b\n")] {
+                s.write(
+                    &s.repo().join("dotfiles").join(name),
+                    format!("{name}\n").as_bytes(),
+                );
+                s.write(&s.home().join(format!(".{name}")), live.as_bytes());
+            }
+            let entries = ["a", "b"].map(|name| (format!("~/.{name}"), format!("dotfiles/{name}")));
+            let entries = entries
+                .each_ref()
+                .map(|(at, from)| (&at[..], &from[..], "copy", "differs"));
+            let store = s.store();
+            let model = s.load(&store, s.status(&entries, &[]));
+            assert!(model.errors.is_empty(), "{:?}", model.errors);
+            if let Some(path) = saved.map(|path| s.dir.join(path)) {
+                fs::cut_short::meanwhile(move || {
+                    std::fs::write(path, "saved meanwhile\n").unwrap()
+                });
+            }
+            let (set, failed) = snapshot(&model, store.root()).unwrap();
+            assert_eq!(set.saved.len(), 1, "{saved:?}");
+            let expected = saved.map(|path| {
+                (
+                    s.dir.join(path),
+                    "it was changed meanwhile, or whether it was cannot be told".to_string(),
+                )
+            });
+            assert_eq!(failed, expected.into_iter().collect::<Vec<_>>());
         }
     }
 

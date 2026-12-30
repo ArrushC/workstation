@@ -444,6 +444,8 @@ pub(crate) fn put_back(
     let why = |error: io::Error| format!("{}: {error}", path.display());
     let temp = write_temp(beside(path), path, &data, Some(PRIVATE)).map_err(why)?;
     let ended = rename_once(&temp, path, false);
+    #[cfg(test)]
+    cut_short::reached("installed");
     let now = seen(path);
     // (On Linux it has two names now. No `ws` writes to one like its first, should that stay.)
     discard(&temp);
@@ -466,7 +468,13 @@ const CHANGED: &str = "another program changed it while it was replaced";
 pub fn seen(path: &Path) -> io::Result<Seen> {
     match read_ordinary(path, COMPARED) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        found => found.map(Some),
+        found => {
+            #[cfg(test)]
+            if found.is_err() {
+                cut_short::reached("unread");
+            }
+            found.map(Some)
+        }
     }
 }
 
@@ -537,6 +545,8 @@ fn rename_over(
         if !is_held || started.elapsed() >= std::time::Duration::from_secs(1) {
             break;
         }
+        #[cfg(test)]
+        cut_short::reached("refused");
         std::thread::sleep(wait);
         wait = (wait * 2).min(std::time::Duration::from_millis(100));
         let over = match owned::identity(to) {
@@ -557,6 +567,8 @@ fn rename_over(
 /// between the look and the rename, two calls after one another, is put in place. That is an error then:
 /// the system knows the name that the file which was made has, or had last.
 fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
+    #[cfg(test)]
+    cut_short::reached("to be renamed");
     #[cfg(debug_assertions)]
     if let Some(error) = refused_for_a_test(&temp.path, to) {
         return Err(error);
@@ -715,11 +727,34 @@ pub(crate) mod cut_short {
     use std::io;
     use std::path::{Path, PathBuf};
 
+    type Then = (&'static str, Box<dyn FnOnce()>);
+
     thread_local! {
         static CUT: RefCell<Option<(PathBuf, usize, io::ErrorKind)>> = const { RefCell::new(None) };
         static FULL: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
         static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
         static AFTERWARDS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static AT: RefCell<Vec<Then>> = const { RefCell::new(Vec::new()) };
+        /// How many files have been read (`read_ordinary`).
+        pub(crate) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Do `what` once, when `point` is reached next: "installed" (one was put back, and is not
+    /// looked at yet), "unread" (a file could not be read to compare it), "refused" (Windows
+    /// refused a rename, which is tried again), "to be renamed", "to be changed" (a reconcile has
+    /// looked at everything, and writes next).
+    pub(crate) fn at(point: &'static str, what: impl FnOnce() + 'static) {
+        AT.with_borrow_mut(|all| all.push((point, Box::new(what))));
+    }
+
+    pub(crate) fn reached(point: &'static str) {
+        let what = AT.with_borrow_mut(|all| {
+            let n = all.iter().position(|(at, _)| *at == point)?;
+            Some(all.remove(n).1)
+        });
+        if let Some(what) = what {
+            what();
+        }
     }
 
     /// Do `what` once, right after the next temporary file is whole.
@@ -1221,6 +1256,297 @@ mod tests {
             assert_eq!(std::fs::read(&to).unwrap(), b"saved", "{ended:?}");
             assert!(ended.is_err(), "{is_another}");
             write(b"before").unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    type Held = std::rc::Rc<std::cell::RefCell<Option<std::fs::File>>>;
+
+    /// Have nobody read the file at `path` from now on, as long as what is in `held` is kept. (Windows:
+    /// who opens it here lets others write and rename, and not read.)
+    fn close_to_readers(path: &Path, held: &Held) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = held;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            let file = options.read(true).share_mode(0x2 | 0x4).open(path).unwrap();
+            *held.borrow_mut() = Some(file);
+        }
+    }
+
+    /// What `close_to_readers` did, undone, and what is in the file.
+    fn read_after_all(path: &Path, held: &Held) -> Option<Vec<u8>> {
+        held.borrow_mut().take();
+        #[cfg(unix)]
+        if path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        std::fs::read(path).ok()
+    }
+
+    /// Whether permissions do not hold this account (root's do not).
+    fn reads_anything(dir: &Path) -> bool {
+        let (file, held) = (dir.join("closed"), Held::default());
+        std::fs::write(&file, b"x").unwrap();
+        close_to_readers(&file, &held);
+        let is_read = std::fs::read(&file).is_ok();
+        drop(held);
+        std::fs::remove_file(&file).unwrap();
+        is_read
+    }
+
+    /// One is put back, and only where just those bytes were read again at its place that is a success.
+    /// What else can be by then is told apart, nothing at the place is touched, and what it was copied
+    /// from stays.
+    #[test]
+    fn what_is_put_back_is_called_so_only_once_it_was_read_again() {
+        let dir = scratch("read-again");
+        let reads_anything = reads_anything(&dir);
+        let whole = |_: &[u8]| Ok(1);
+        let (file, from) = (dir.join("index"), dir.join(".index.ws-tmp-77"));
+        let mut wrong = Vec::new();
+        for what in [
+            "as it was",
+            "closed",
+            #[cfg(windows)]
+            "closed for a moment",
+            "changed",
+            "the same under another number",
+            "a directory",
+            "gone",
+            "there before",
+            "there before, closed",
+        ] {
+            if reads_anything && what.contains("closed") {
+                println!("{what}: not shown: this account is not held to permissions");
+                continue;
+            }
+            std::fs::write(&from, b"chosen").unwrap();
+            let held = Held::default();
+            let (at, holds) = (file.clone(), held.clone());
+            match what {
+                "closed" => cut_short::at("installed", move || close_to_readers(&at, &holds)),
+                "closed for a moment" => {
+                    let (to_hold, to_drop) = (holds.clone(), holds);
+                    cut_short::at("installed", move || close_to_readers(&at, &to_hold));
+                    cut_short::at("unread", move || drop(to_drop.borrow_mut().take()));
+                }
+                "changed" => cut_short::at("installed", move || {
+                    std::fs::write(at.with_file_name("other"), b"theirs").unwrap();
+                    std::fs::rename(at.with_file_name("other"), &at).unwrap();
+                }),
+                // (As where a file system has another number for a second name.)
+                "the same under another number" => cut_short::at("installed", move || {
+                    std::fs::write(at.with_file_name("other"), b"chosen").unwrap();
+                    std::fs::rename(at.with_file_name("other"), &at).unwrap();
+                }),
+                "a directory" => cut_short::at("installed", move || {
+                    std::fs::remove_file(&at).unwrap();
+                    std::fs::create_dir(&at).unwrap();
+                }),
+                "gone" => cut_short::at("installed", move || std::fs::remove_file(&at).unwrap()),
+                "there before" => std::fs::write(&file, b"there").unwrap(),
+                "there before, closed" => {
+                    std::fs::write(&file, b"there").unwrap();
+                    close_to_readers(&at, &holds);
+                }
+                _ => {}
+            }
+            let ended = put_back(&file, 100, &whole, &digest(b"chosen"));
+            let there = read_after_all(&file, &held);
+            println!("{what}: {ended:?}; there now: {there:?}");
+            let is_right = match what {
+                "as it was" | "closed for a moment" | "the same under another number" => {
+                    ended == Ok(true) && there.as_deref() == Some(b"chosen")
+                }
+                "closed" => {
+                    there.as_deref() == Some(b"chosen")
+                        && ended.is_err_and(|why| why.contains("cannot be read again"))
+                }
+                "changed" => there.as_deref() == Some(b"theirs") && ended.is_err(),
+                "a directory" => file.is_dir() && ended.is_err(),
+                "gone" => is_gone(&file) && ended.is_err(),
+                "there before, closed" => {
+                    there.as_deref() == Some(b"there")
+                        && ended.is_err_and(|why| why.contains("cannot be told"))
+                }
+                _ => there.as_deref() == Some(b"there") && ended.is_err(),
+            };
+            assert_eq!(std::fs::read(&from).unwrap(), b"chosen", "{what}");
+            if !is_right {
+                wrong.push(what);
+            }
+            assert_eq!(
+                left_beside(&file).unwrap(),
+                std::slice::from_ref(&from),
+                "{what}"
+            );
+            let _ = std::fs::remove_file(&file);
+            let _ = std::fs::remove_dir(&file);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// No more files are read to put one back than are looked at to name them: the newest.
+    #[test]
+    fn no_more_are_read_to_put_one_back_than_are_named() {
+        let dir = scratch("how-many");
+        let file = dir.join("index");
+        for n in 0..=LOOKED_AT {
+            let path = dir.join(format!(".index.ws-tmp-{n}"));
+            std::fs::write(&path, format!("{n}")).unwrap();
+            let age = std::time::Duration::from_secs(n as u64 * 60);
+            let made = std::fs::File::options().write(true).open(&path).unwrap();
+            made.set_modified(std::time::SystemTime::now() - age)
+                .unwrap();
+        }
+        let read = std::cell::RefCell::new(Vec::new());
+        let whole = |bytes: &[u8]| {
+            read.borrow_mut()
+                .push(String::from_utf8_lossy(bytes).into_owned());
+            Ok(1)
+        };
+        let said = interrupted(&file, 100, &whole).unwrap();
+        assert!(
+            said.contains("and 1 more, which were not looked at"),
+            "{said}"
+        );
+        assert_eq!(read.borrow().len(), LOOKED_AT);
+        let last = LOOKED_AT.to_string();
+        cut_short::READ.set(0);
+        let ended = put_back(&file, 100, &whole, &digest(last.as_bytes()));
+        println!("the oldest of {}: {ended:?}", LOOKED_AT + 1);
+        assert_eq!(ended, Ok(false), "one that was not looked at was put back");
+        assert_eq!(cut_short::READ.get(), LOOKED_AT, "so many were read");
+        let newest = put_back(&file, 100, &whole, &digest(b"0"));
+        assert_eq!(newest, Ok(true));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A dotfile that is saved after its backup, and cannot be compared then: nobody knows what is in
+    /// it, and it is in no backup. It stays as it is, whatever keeps it from being read.
+    #[test]
+    fn a_dotfile_that_cannot_be_compared_stays() {
+        let dir = scratch("not-compared");
+        let reads_anything = reads_anything(&dir);
+        let large = || vec![b'x'; COMPARED as usize + 1];
+        let mut wrong = Vec::new();
+        for what in [
+            "closed",
+            "a link",
+            "large now",
+            "large before",
+            "large, and as it was",
+        ] {
+            if reads_anything && what == "closed" {
+                println!("{what}: not shown: this account is not held to permissions");
+                continue;
+            }
+            let (to, kept, held) = (dir.join("dotfile"), dir.join("kept"), Held::default());
+            let backed_up = if what.starts_with("large ") && what != "large now"
+                || what.starts_with("large,")
+            {
+                large()
+            } else {
+                b"before".to_vec()
+            };
+            std::fs::write(&to, &backed_up).unwrap();
+            let before = seen(&to).ok();
+            let (at, holds) = (to.clone(), held.clone());
+            cut_short::meanwhile(move || match what {
+                "closed" => {
+                    std::fs::write(&at, b"saved").unwrap();
+                    close_to_readers(&at, &holds);
+                }
+                "a link" => {
+                    std::fs::remove_file(&at).unwrap();
+                    std::fs::write(at.with_file_name("theirs"), b"saved").unwrap();
+                    link(&at.with_file_name("theirs"), &at);
+                }
+                "large now" => std::fs::write(&at, [&large()[..], b"saved"].concat()).unwrap(),
+                "large before" => std::fs::write(&at, [&large()[..], b"saved"].concat()).unwrap(),
+                _ => {}
+            });
+            let ended = atomic_write_by([&dir, &kept], &to, b"after", None, before);
+            let is_link = to.is_symlink();
+            let there = read_after_all(&to, &held).unwrap();
+            let is_saved = there.ends_with(b"saved");
+            println!(
+                "{what}: {ended:?}; there now: {}{}",
+                if is_link { "the link, " } else { "" },
+                if there.len() < 20 {
+                    String::from_utf8_lossy(&there).into_owned()
+                } else {
+                    format!("{} bytes, saved: {is_saved}", there.len())
+                }
+            );
+            let is_right = match what {
+                "large, and as it was" => ended.is_ok() && there == b"after",
+                "a link" => ended.is_err() && is_link,
+                _ => ended.is_err() && is_saved,
+            };
+            if !is_right {
+                wrong.push(what);
+            }
+            std::fs::remove_file(&to).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    fn link(to: &Path, at: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, at).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(to, at).unwrap();
+    }
+
+    /// Windows tries a rename again while somebody has the file open. What they save meanwhile is in no
+    /// backup: also where it cannot be read just then, and they let go of it right after the look.
+    #[cfg(windows)]
+    #[test]
+    fn a_dotfile_that_cannot_be_compared_when_windows_tries_again_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = scratch("not-compared-again");
+        let (to, kept, held) = (dir.join("dotfile"), dir.join("kept"), Held::default());
+        for is_saved in [true, false] {
+            std::fs::write(&to, b"before").unwrap();
+            let before = seen(&to).ok();
+            let open = |to: &Path, share: u32| {
+                let mut options = std::fs::OpenOptions::new();
+                options.read(true).share_mode(share).open(to).unwrap()
+            };
+            // (Whoever has it lets others read and write it, and not replace it.)
+            *held.borrow_mut() = Some(open(&to, 0x1 | 0x2));
+            let (at, holds) = (to.clone(), held.clone());
+            cut_short::at("refused", move || {
+                if is_saved {
+                    std::fs::write(&at, b"saved").unwrap();
+                }
+                holds.borrow_mut().take();
+                *holds.borrow_mut() = Some(open(&at, 0));
+            });
+            let holds = held.clone();
+            cut_short::at("unread", move || drop(holds.borrow_mut().take()));
+            let ended = atomic_write_by([&dir, &kept], &to, b"after", None, before);
+            held.borrow_mut().take();
+            let there = std::fs::read(&to).unwrap();
+            println!(
+                "saved: {is_saved}: {ended:?}; there now: {}",
+                String::from_utf8_lossy(&there)
+            );
+            // (One that was only held for a moment, and is as it was, is replaced as before.)
+            let wanted: &[u8] = if is_saved { b"saved" } else { b"after" };
+            assert_eq!(there, wanted, "{ended:?}");
+            assert_eq!(ended.is_err(), is_saved);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

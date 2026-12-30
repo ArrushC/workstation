@@ -733,6 +733,8 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         report_backup(&set);
         return false;
     }
+    #[cfg(test)]
+    fs::cut_short::reached("to be changed");
     let kept = store.root().join("kept");
     let mut written: Vec<String> = Vec::new();
     for (w, before) in p.writes.iter().zip(before) {
@@ -1459,6 +1461,289 @@ mod tests {
         assert_eq!(std::fs::read(&tera).unwrap(), b"{{ a }}\n");
         assert!(!dir.join("repo/other").exists() && !dir.join("home/.y").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A person saves the file after its backup was made and everything was looked at once more, right before
+    /// it is removed or replaced: the only copy of what they saved is not removed or replaced. So also where
+    /// what is there cannot be read or compared. (In a process of its own: the state directory and the
+    /// checkout are named in its environment.)
+    #[test]
+    fn what_is_saved_right_before_the_change_is_neither_removed_nor_replaced() {
+        let name = "what_is_saved_right_before_the_change_is_neither_removed_nor_replaced";
+        let Some(dir) = in_a_world_of_its_own(name) else {
+            return;
+        };
+        let mut wrong = Vec::new();
+        for new in [None, Some(&b"after\n"[..])] {
+            for what in [
+                "as it was",
+                "saved",
+                "another file",
+                "closed",
+                "a link",
+                "larger",
+                "gone",
+            ] {
+                let ended = changed_right_before(&dir, what, new);
+                println!(
+                    "{what}, to be {}: {ended:?}",
+                    if new.is_some() { "replaced" } else { "removed" }
+                );
+                let (is_done, there, is_link) = ended;
+                let is_right = match what {
+                    "as it was" => is_done && there.as_deref() == new,
+                    // (One that is to be removed and has gone is no failure; of one that is to be replaced
+                    // nobody knows why it went.)
+                    "gone" => is_done == new.is_none() && there.is_none(),
+                    "larger" => !is_done && there.is_some_and(|there| there.len() == 5000),
+                    _ => {
+                        !is_done
+                            && there.as_deref() == Some(b"saved\n")
+                            && is_link == (what == "a link")
+                    }
+                };
+                if !is_right {
+                    wrong.push(format!("{what} {new:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Two reconciles at once, in each of which a person has resolved the same file by hand. The second one is
+    /// all done between the last look of the first and its rename, where nothing can look any more: then what
+    /// was made in one of them is lost, in no backup, and both say that it is done. So one waits for the other.
+    #[test]
+    fn of_two_at_once_neither_loses_what_the_other_wrote() {
+        let Some(dir) = in_a_world_of_its_own("of_two_at_once_neither_loses_what_the_other_wrote")
+        else {
+            return;
+        };
+        let live = dir.join("home").join("both");
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(&live, "before\n").unwrap();
+        let ended = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (says, world) = (ended.clone(), dir.clone());
+        fs::cut_short::at("to be changed", move || {
+            // (From here on the next rename is the one of the file itself.)
+            fs::cut_short::at("to be renamed", move || {
+                says.set(Some(written_by_hand(&world, "the second\n")));
+            });
+        });
+        let first = written_by_hand(&dir, "the first\n");
+        let there = std::fs::read_to_string(&live).unwrap();
+        println!(
+            "the first: {first}, the second: {:?}, there: {there:?}",
+            ended.get()
+        );
+        let second = ended.get().expect("nothing came in between");
+        assert!(
+            first && !second && there == "the first\n",
+            "one of the two is lost"
+        );
+        // And one after the other: the next one sees that the file has changed.
+        assert!(written_by_hand(&dir, "the third\n"));
+    }
+
+    /// What a person made of a conflict stays also where `ws` ends in a way that nobody foresaw, before it was
+    /// written.
+    #[test]
+    fn what_was_made_by_hand_outlives_a_panic() {
+        let Some(dir) = in_a_world_of_its_own("what_was_made_by_hand_outlives_a_panic") else {
+            return;
+        };
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(dir.join("home").join("both"), "before\n").unwrap();
+        for is_cut in [true, false] {
+            let work = Scratch::within(&dir, "resolve-").unwrap();
+            let file = work.0.join("both.merged");
+            std::fs::write(&file, "by hand\n").unwrap();
+            if is_cut {
+                fs::cut_short::at("to be changed", || panic!("as a terminal that is gone"));
+            }
+            let run = || written_with(&dir, "by hand\n", Some(work));
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+            // (Of a template it stays when it was written, too.)
+            assert_eq!(
+                (ended.ok(), file.exists()),
+                ((!is_cut).then_some(true), true)
+            );
+        }
+    }
+
+    fn written_by_hand(dir: &Path, text: &str) -> bool {
+        written_with(dir, text, None)
+    }
+
+    /// Whether `execute` says that it wrote `text`, which nobody else has, into the live file `both` of a
+    /// template (there it goes into no other file). `resolved`: where a person made it.
+    fn written_with(dir: &Path, text: &str, resolved: Option<Scratch>) -> bool {
+        let (home, repo) = (dir.join("home"), dir.join("repo"));
+        let (live, source) = (home.join("both"), repo.join("both.tera"));
+        let data = std::fs::read(&live).unwrap();
+        let item = Item {
+            entry: std::rc::Rc::new(model::Entry {
+                target: "~/both".into(),
+                path: live.clone(),
+                source: source.clone(),
+                mode: "template".into(),
+                state: "differs".into(),
+                config: None,
+                exclude: vec![],
+            }),
+            live: live.clone(),
+            source,
+            key: "both".into(),
+            seen: vec![(live.clone(), fs::fingerprint(&live, Some(&data)))],
+            live_data: Some(data),
+            intended: None,
+            intended_known: false,
+            base: None,
+            has_base: false,
+            exec_diff: false,
+            note: String::new(),
+        };
+        let root = dir.join("state").join("dotfiles");
+        let wait = std::time::Duration::from_millis(200);
+        let mut store = Store::open_waiting(&root, &home.to_string_lossy(), wait);
+        let mut p = plan(&item, "skip", &home);
+        p.action = "merge";
+        p.resolved = resolved;
+        p.writes.push(Write {
+            path: live,
+            data: Some(text.as_bytes().to_vec()),
+            repo_side: false,
+            mode: None,
+        });
+        execute(&mut p, &mut store, &home, true)
+    }
+
+    /// The directory of the test `name` where it runs in a process of its own; otherwise it is run in one, and
+    /// that is all. mise says there that it manages nothing.
+    fn in_a_world_of_its_own(name: &str) -> Option<PathBuf> {
+        if let Some(dir) = std::env::var_os("WS_TEST_WORLD").map(PathBuf::from) {
+            model::SAID.set(Some(serde_json::json!({"files": []})));
+            return Some(dir);
+        }
+        let dir = std::env::temp_dir().join(format!("ws-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let ended = Command::new(std::env::current_exe().unwrap())
+            .arg(format!("dotfiles::reconcile::tests::{name}"))
+            .args(["--exact", "--nocapture", "--test-threads=1"])
+            .env("WS_TEST_WORLD", &dir)
+            .env("WS_STATE_DIR", dir.join("state"))
+            .env("WS_REPO", dir.join("repo"))
+            .env("HOME", dir.join("home"))
+            .env("USERPROFILE", dir.join("home"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&ended.stdout));
+        eprintln!("{}", String::from_utf8_lossy(&ended.stderr));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let is_one = String::from_utf8_lossy(&ended.stdout).contains("1 passed");
+        assert!(ended.status.success() && is_one, "{}", ended.status);
+        None
+    }
+
+    /// Whether `execute` says that it did it, what is in the live file then, and whether that is a link.
+    fn changed_right_before(
+        dir: &Path,
+        what: &'static str,
+        new: Option<&[u8]>,
+    ) -> (bool, Option<Vec<u8>>, bool) {
+        let home = dir.join("home");
+        let live = home.join(format!(
+            "{}-{}",
+            what.replace([' ', ','], "-"),
+            new.is_some()
+        ));
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(&live, "before\n").unwrap();
+        let held = std::rc::Rc::new(std::cell::RefCell::new(None::<std::fs::File>));
+        let item = Item {
+            entry: std::rc::Rc::new(model::Entry {
+                target: "~".into(),
+                path: home.clone(),
+                source: dir.join("repo"),
+                mode: "copy".into(),
+                state: "differs".into(),
+                config: None,
+                exclude: vec![],
+            }),
+            live: live.clone(),
+            source: dir.join("repo").join("x"),
+            key: "x".into(),
+            live_data: Some(b"before\n".to_vec()),
+            intended: new.map(<[u8]>::to_vec),
+            intended_known: true,
+            base: None,
+            has_base: false,
+            exec_diff: false,
+            note: String::new(),
+            seen: vec![(live.clone(), fs::fingerprint(&live, Some(b"before\n")))],
+        };
+        let mut store = Store::open(&dir.join("state").join("dotfiles"), &home.to_string_lossy());
+        let mut p = plan(&item, "skip", &home);
+        p.action = "apply";
+        p.writes.push(Write {
+            path: live.clone(),
+            data: new.map(<[u8]>::to_vec),
+            repo_side: false,
+            mode: None,
+        });
+        let (at, holds) = (live.clone(), held.clone());
+        fs::cut_short::at("to be changed", move || {
+            let other = at.with_file_name("theirs");
+            match what {
+                "saved" => std::fs::write(&at, "saved\n").unwrap(),
+                "another file" => {
+                    std::fs::write(&other, "saved\n").unwrap();
+                    std::fs::rename(&other, &at).unwrap();
+                }
+                "closed" => {
+                    std::fs::write(&at, "saved\n").unwrap();
+                    *holds.borrow_mut() = closed_to_readers(&at);
+                }
+                "a link" => {
+                    std::fs::remove_file(&at).unwrap();
+                    std::fs::write(&other, "saved\n").unwrap();
+                    #[cfg(unix)]
+                    std::os::unix::fs::symlink(&other, &at).unwrap();
+                    #[cfg(windows)]
+                    std::os::windows::fs::symlink_file(&other, &at).unwrap();
+                }
+                "larger" => std::fs::write(&at, [b's'; 5000]).unwrap(),
+                "gone" => std::fs::remove_file(&at).unwrap(),
+                _ => {}
+            }
+        });
+        let is_done = execute(&mut p, &mut store, &home, true);
+        held.borrow_mut().take();
+        #[cfg(unix)]
+        if what == "closed" && live.exists() {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&live, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        (is_done, std::fs::read(&live).ok(), live.is_symlink())
+    }
+
+    /// Have nobody read the file from now on (Windows: while what is given back is kept; it may be
+    /// removed and renamed all the same).
+    fn closed_to_readers(path: &Path) -> Option<std::fs::File> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            None
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            Some(options.read(true).share_mode(0x2 | 0x4).open(path).unwrap())
+        }
     }
 
     #[test]
