@@ -222,7 +222,8 @@ impl Item {
 #[derive(Debug, Default)]
 pub struct Model {
     pub entries: Vec<Rc<Entry>>,
-    /// Both sides of every other entry (a link, or a file that mise tracks): `ws` leaves those to mise.
+    /// Both sides of every other entry (a link, or a file that mise tracks, whose source is empty): `ws`
+    /// leaves those to mise.
     pub others: Vec<PathBuf>,
     pub items: Vec<Item>,
     /// Line and block edits mise has not applied.

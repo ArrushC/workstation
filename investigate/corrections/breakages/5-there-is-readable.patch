@@ -1,11 +1,11 @@
 # noticed-by: interrupted_index an_index_that_cannot_be_read_stops_a_change
 --- a/crates/ws/src/dotfiles/store.rs
 +++ b/crates/ws/src/dotfiles/store.rs
-@@ -114,7 +114,7 @@
+@@ -113,7 +113,7 @@
+         let root = dir.join("dotfiles");
          let is_nowhere = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotADirectory;
-         // (Asked again for a moment where Windows says that another program holds it.)
-         let index = fs::seen_at_last(&root.join("baseline.json"), u64::MAX);
--        let is_known = index.map_or_else(is_nowhere, |index| index.is_some());
+         // (Where another program holds it for a moment, the store waits for it.)
+-        let is_known = std::fs::read(root.join("baseline.json")).map_or_else(is_nowhere, |_| true);
 +        let is_known = root.join("baseline.json").metadata().map_or_else(is_nowhere, |_| true);
          // (Without a home no index counts as this one's: that something lies there is seen all the same.)
          let home = crate::core::paths::home_string().unwrap_or_default();

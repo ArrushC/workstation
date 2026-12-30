@@ -5,7 +5,7 @@
 @@ -513,7 +513,7 @@
      let started = std::time::Instant::now();
      loop {
-         match seen(path, most) {
+         match ask() {
 -            Err(error) if is_held(&error, started) => std::thread::sleep(A_MOMENT),
 +            Err(error) if false && is_held(&error, started) => std::thread::sleep(A_MOMENT),
              now => return now,

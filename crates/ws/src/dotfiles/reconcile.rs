@@ -84,7 +84,7 @@ pub struct Plan<'a> {
     pub writes: Vec<Write>,
     /// A single-file entry: let mise render or copy it (`mise dot apply -- <target>`).
     pub mise_apply: Option<String>,
-    /// What the baseline becomes (`None`: forget it, or for a mise apply, what mise wrote).
+    /// What the baseline becomes (`None`: forget it. What mise writes is recorded at the next look).
     pub baseline: Option<Vec<u8>>,
     /// `false`: the plan cannot run (the reason is in the summary).
     pub ok: bool,
@@ -555,7 +555,7 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
     }
     let mut now = Vec::new();
     for (path, seen) in &item.seen {
-        match fs::read_bytes(path) {
+        match fs::at_last(|| fs::read_bytes(path)) {
             Ok(data) => {
                 if fs::fingerprint(path, data.as_deref()) != *seen {
                     moved.push(model::tilde(path, home));
@@ -728,7 +728,7 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     let seen = |path: &&Path| {
         let why = |error| {
             format!(
-                "{} cannot be compared with its copy ({error}).",
+                "{} cannot be compared with what is in the backup ({error}).",
                 tilde(path)
             )
         };
@@ -741,10 +741,12 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
              be written. Look at it again and choose afresh."
         )
     });
-    let before = match still.and(before) {
-        Ok(before) => before,
-        Err(why) => {
-            red_err(&format!("nothing written: {why}"));
+    let before = match (still, before) {
+        (Ok(_), Ok(before)) => before,
+        (still, before) => {
+            // (Of one that cannot be read the first says only that it changed.)
+            let why = [still.err(), before.err()].map(Option::unwrap_or_default);
+            red_err(&format!("nothing written: {}", why.join(" ").trim()));
             report_backup(&set);
             return false;
         }
@@ -780,9 +782,9 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         written.push(tilde(&w.path));
     }
     if let Some(target) = &p.mise_apply {
-        // (The last look that ws has: from here on it is mise that writes.)
-        if !before.last().is_some_and(|it| fs::is_still(&item.live, it)) {
-            red_err(&format!("stopped: {}: {}.", tilde(&item.live), fs::SAVED));
+        // (The last look that ws has, at the file here and the one in the repo: from here on it is mise that writes.)
+        if let Some((path, _)) = item.seen.iter().find(|it| !fs::is_as_seen(it)) {
+            red_err(&format!("stopped: {}: {}.", tilde(path), fs::SAVED));
             report_backup(&set);
             return false;
         }
@@ -1262,10 +1264,11 @@ pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
     let (own, repo) = (real(store.root()), paths::repo().ok());
     let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
     let mut around = managed.chain(&model.others).chain(&repo);
-    let dir = around.find(|dir| own.starts_with(real(dir)))?;
+    // (What has no name has nothing in it: mise names no source for a file that it tracks.)
+    let dir = around.find(|dir| !dir.as_os_str().is_empty() && own.starts_with(real(dir)))?;
     Some(format!(
         "ws would keep copies of private files in {}, which mise manages or git has. Have its state directory \
-         elsewhere (WS_STATE_DIR), and look at what is in it by now",
+         elsewhere (WS_STATE_DIR), and look at what is in this one by now",
         dir.display()
     ))
 }

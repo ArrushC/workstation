@@ -278,9 +278,16 @@ fn check() -> Result<Checked, String> {
     if let Some(error) = model.errors.first() {
         return Err(error.clone());
     }
-    let is_any_at_risk = model.items.iter().any(|it| model::at_risk(it).is_some());
-    if let Some(why) = reconcile::exposed(&store, &model).filter(|_| is_any_at_risk) {
-        return Err(format!("something has to be backed up first, and {why}"));
+    let at_risk = model.items.iter().filter(|it| model::at_risk(it).is_some());
+    let at_risk: Vec<String> = at_risk.map(|it| model::tilde(&it.live, &home)).collect();
+    if let Some(why) = reconcile::exposed(&store, &model).filter(|_| !at_risk.is_empty()) {
+        let failed = Some(format!("{} ({why})", at_risk.join(", ")));
+        let (checked, saved) = (model.items.len(), None);
+        return Ok(Checked {
+            checked,
+            saved,
+            failed,
+        });
     }
     let (set, failed) = model::snapshot(&model, store.root()).map_err(say)?;
     let saved = set

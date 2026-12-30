@@ -942,7 +942,12 @@ fn a_state_directory_in_what_mise_copies_is_not_used() {
             let before = place.everything();
             let set = [("WS_STATE_DIR", state.to_str().unwrap())];
             for (args, more, code, words) in [
-                (&["baseline", "snapshot"][..], None, 3, "couldn't run"),
+                (
+                    &["baseline", "snapshot"][..],
+                    None,
+                    3,
+                    "couldn't copy ~/.rc",
+                ),
                 (&["baseline", "record"], None, 0, "not recorded"),
                 (
                     &["reconcile", "--record", "~/.rc", "--yes"],
@@ -1014,6 +1019,13 @@ fn nor_in_another_repository_or_under_another_spelling() {
             "symlink",
             "elsewhere/l",
             "home/linked/s",
+        ),
+        (
+            "link source",
+            "~/linked",
+            "symlink",
+            "elsewhere/l",
+            "elsewhere/l/s",
         ),
         (
             "track",
@@ -1088,6 +1100,215 @@ fn nor_in_another_repository_or_under_another_spelling() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// mise names no source for a file that it tracks (its real status: `"source": ""`, and `null` in its origin).
+/// That is no directory with everything in it: copies are kept, and changes made, as ever.
+#[test]
+fn a_file_that_mise_tracks_changes_nothing_for_the_others() {
+    for (n, source) in [Some(""), None].into_iter().enumerate() {
+        let place = edited(&format!("tracked-{n}"));
+        let world = &place.world;
+        world.write("home/.tracked", "t\n");
+        let said = std::fs::read(world.root.join("fake/status.json")).unwrap();
+        let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+        let config = world.checkout().join("config.toml");
+        let mut entry = serde_json::json!({
+            "target": "~/.tracked", "mode": "track", "state": "tracked",
+            "origin": {"config": config, "config_root": world.home(), "source": null},
+        });
+        if let Some(source) = source {
+            entry["source"] = source.into();
+        }
+        said["files"].as_array_mut().unwrap().push(entry);
+        world.write("fake/status.json", &said.to_string());
+        let ended = place.ws(&["baseline", "snapshot"], &[]);
+        assert!(ended.ok() && ended.out.contains("backed up"), "{ended:?}");
+        let ended = place.ws(&["reconcile", "--record", "~/.rc", "--yes"], &[]);
+        assert!(ended.ok() && ended.err.is_empty(), "{ended:?}");
+        let recorded = std::fs::read(world.checkout().join("dotfiles/rc")).unwrap();
+        assert_eq!(recorded, b"one\nlocal\n");
+    }
+}
+
+/// `ws apply` with a person at it, who answers so.
+fn answered(place: &Place, more: &[(&str, &str)], answer: &str) -> Ended {
+    let mut command = place.command(&["apply"], more);
+    command.env_remove("WS_NONINTERACTIVE");
+    command.env("WS_DEBUG_TTY", "1");
+    left::start(command, answer).finish()
+}
+
+/// The hook alone says which files it is about, also where it goes on because it was told to.
+#[test]
+fn the_files_that_no_copy_can_be_kept_of_are_named() {
+    let place = edited("exposed-names");
+    let state = place.world.checkout().join("state");
+    let state = ("WS_STATE_DIR", state.to_str().unwrap());
+    for (more, code) in [
+        (&[state][..], 3),
+        (&[state, ("WS_NO_BACKUP", "1")], 0),
+        (&[state, ("WS_BACKED_UP", "1")], 0),
+        (&[state, ("WS_NO_BACKUP", "1"), ("WS_BACKED_UP", "1")], 0),
+    ] {
+        let ended = place.ws(&["baseline", "snapshot"], more);
+        assert_eq!(ended.code, Some(code), "{ended:?}");
+        // (The caller's promise is taken as ever, and nothing is looked at then.)
+        let is_promised = more.iter().any(|(name, _)| *name == "WS_BACKED_UP");
+        for file in ["~/.rc", "~/.both", "~/.zshrc"] {
+            assert_eq!(ended.err.contains(file), !is_promised, "{file}: {ended:?}");
+        }
+        assert!(!ended.err.contains("~/.two"), "{ended:?}");
+    }
+}
+
+/// What a person saves after the last check of `ws apply` read the files, while mise still renders a template for it,
+/// may be in no copy. It is seen right before mise is started: of a file that was not at risk before, too, of one in
+/// the repo, and where something else is in the place of one.
+#[test]
+fn what_is_saved_during_the_last_check_of_an_apply_stays() {
+    let saved = |file: &str| format!("move-away\thome/saved\t{file}\n");
+    for (n, (step, words)) in [
+        (String::new(), ""),
+        (saved("home/.rc"), "/.rc: it was changed meanwhile"),
+        (saved("home/.zshrc"), "/.zshrc: it was changed meanwhile"),
+        (saved("home/.two"), "/.two: it was changed meanwhile"),
+        (
+            saved("home/.config/mise/dotfiles/two"),
+            "/two: it was changed meanwhile",
+        ),
+        (
+            "make-dir\thome/.new\n".to_string(),
+            "/.new: it was changed meanwhile",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let place = edited(&format!("last-check-{n}"));
+        place.world.write("home/saved", "saved meanwhile\n");
+        std::fs::remove_file(place.world.home().join(".new")).unwrap();
+        if !step.is_empty() {
+            place.world.write("fake/mise.between", &step);
+            place.world.write("fake/mise.between-at", "dot diff\t3\n");
+        }
+        let ended = answered(&place, &[], "y\n");
+        assert_eq!(place.asked("dot diff"), 3, "{step}: {ended:?}");
+        let is_applied = !place.changes_by_mise().is_empty();
+        assert_eq!(is_applied, step.is_empty(), "{step}: {ended:?}");
+        let said = ended.err.replace('\\', "/");
+        assert!(
+            ended.ok() == step.is_empty() && said.contains(words),
+            "{step}: {ended:?}"
+        );
+    }
+}
+
+/// A template that mise calls applied counts as deployed as it is when it is read. So `ws apply` asks mise after it has
+/// opened the store, for which it may have to wait: what a person saves while it waits is judged by mise too.
+#[test]
+fn an_apply_asks_mise_after_it_has_waited_for_the_store() {
+    let place = edited("store-first");
+    let before = place.asked("dot status");
+    let lock = held(&place);
+    let mut command = place.command(&["apply"], &[]);
+    command.env_remove("WS_NONINTERACTIVE");
+    command.env("WS_DEBUG_TTY", "1");
+    let running = left::start(command, "n\n");
+    std::thread::sleep(Duration::from_millis(700));
+    let asked = place.asked("dot status");
+    drop(lock);
+    let ended = running.finish();
+    assert_eq!(asked, before, "{ended:?}");
+    assert!(place.asked("dot status") > before, "{ended:?}");
+}
+
+/// The same where no copy is taken because the person said so, and where the hook will take none because a caller
+/// promised that there is one (of what was at risk then).
+#[test]
+fn what_is_saved_during_the_last_check_stays_whatever_is_set() {
+    let only_the_mode =
+        "dotfile differs: ~/.zshrc\n  permissions differ: 0755 (current) -> 0644 (desired)\n";
+    for is_exposed in [true, false] {
+        let place = edited(&format!("last-check-set-{is_exposed}"));
+        let world = &place.world;
+        let state = world.checkout().join("state");
+        let state = ("WS_STATE_DIR", state.to_str().unwrap());
+        let more = [state, ("WS_NO_BACKUP", "1")];
+        let (more, nth) = if is_exposed {
+            (&more[..], 2)
+        } else {
+            // (Nothing is at risk: only a template differs, and that is its mode.)
+            for (source, live, text) in FILES {
+                world.write(&format!("home/.config/mise/{source}"), text);
+                world.write(&format!("home/{live}"), text);
+            }
+            world.write("fake/diff.txt", only_the_mode);
+            (&[("WS_BACKED_UP", "1")][..], 1)
+        };
+        world.write("home/saved", "saved meanwhile\n");
+        world.write("fake/mise.between", "move-away\thome/saved\thome/.rc\n");
+        world.write("fake/mise.between-at", &format!("dot diff\t{nth}\n"));
+        let ended = answered(&place, more, "y\n");
+        assert_eq!(place.asked("dot diff"), nth, "{ended:?}");
+        assert!(place.changes_by_mise().is_empty(), "{ended:?}");
+        assert!(
+            !ended.ok() && ended.err.contains("changed meanwhile"),
+            "{ended:?}"
+        );
+        let live = std::fs::read(world.home().join(".rc")).unwrap();
+        assert_eq!(live, b"saved meanwhile\n");
+    }
+}
+
+/// The same for a line or a block that mise is asked to put into a file: the list of edits is asked for once more
+/// after the backup, and the file read after that.
+#[test]
+fn what_is_saved_while_mise_lists_its_edits_stays() {
+    for (what, pick, file) in [
+        ("line", "!key::~/.bashrc", ".bashrc"),
+        ("block", "!key::~/.profile", ".profile"),
+    ] {
+        for is_saved in [false, true] {
+            let place = edited(&format!("listed-{what}-{is_saved}"));
+            place.world.write("home/saved", "saved meanwhile\n");
+            if is_saved {
+                let step = format!("move-away\thome/saved\thome/{file}\n");
+                place.world.write("fake/mise.between", &step);
+                place
+                    .world
+                    .write("fake/mise.between-at", "dot status --json\t3\n");
+            }
+            let ended = place.session(pick, "a\n", &[]);
+            assert!(place.asked("dot status --json") >= 3, "{what}: {ended:?}");
+            assert_eq!(
+                place.changes_by_mise().is_empty(),
+                is_saved,
+                "{what}: {ended:?}"
+            );
+            let live = std::fs::read(place.world.home().join(file)).unwrap();
+            assert_eq!(live == b"saved meanwhile\n", is_saved, "{what}");
+        }
+    }
+}
+
+/// Where a file cannot be read or compared any more, that is said too, and not only that it changed.
+#[test]
+fn why_a_file_cannot_be_compared_is_said() {
+    let place = edited("no-file-now");
+    let steps = "move-away\thome/.rc\thome/gone\nmake-dir\thome/.rc\n";
+    place.world.write("fake/meanwhile.between", steps);
+    place.world.write("fake/meanwhile.between-at", "\t1\n");
+    let run = format!("bin/meanwhile{}", std::env::consts::EXE_SUFFIX);
+    let run = place.world.root.join(run);
+    let run = [("WS_DEBUG_RUN_AFTER_BACKUP", run.to_str().unwrap())];
+    let ended = place.ws(&["reconcile", "--apply", "~/.rc", "--yes"], &run);
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    let is_said = ended
+        .err
+        .contains("~/.rc cannot be compared with what is in the backup (");
+    assert!(is_said, "{ended:?}");
+    assert!(place.changes_by_mise().is_empty());
+}
+
 /// Where no copy may be kept, `ws apply` still shows what would be lost and asks, also with `WS_NO_BACKUP`, which
 /// is no answer; without it nothing is applied then. And an apply that overwrites nothing of a person's goes on, as
 /// does the hook before it.
@@ -1096,12 +1317,6 @@ fn what_an_apply_overwrites_is_asked_about_where_no_copy_may_be_kept() {
     let place = edited("exposed-apply");
     let state = place.world.checkout().join("state");
     let state = ("WS_STATE_DIR", state.to_str().unwrap());
-    let answered = |more: &[(&str, &str)], answer: &str| {
-        let mut command = place.command(&["apply"], more);
-        command.env_remove("WS_NONINTERACTIVE");
-        command.env("WS_DEBUG_TTY", "1");
-        left::start(command, answer).finish()
-    };
     let before = place.everything();
     let no_backup = [state, ("WS_NO_BACKUP", "1")];
     for (more, answer, is_applied, words) in [
@@ -1116,7 +1331,7 @@ fn what_an_apply_overwrites_is_asked_about_where_no_copy_may_be_kept() {
         (&no_backup, "", false, ""),
         (&no_backup, "y\n", true, "goes ahead without that backup"),
     ] {
-        let ended = answered(more, answer);
+        let ended = answered(&place, more, answer);
         println!("{} {answer:?}: {ended:?}", more.len());
         assert!(ended.out.contains("~/.rc") && ended.out.contains("[y/N]"));
         assert!(ended.err.contains(words));
@@ -1176,10 +1391,10 @@ fn what_is_saved_right_before_mise_is_started_stays() {
     drop(lock);
     let ended = running.finish();
     assert_eq!(place.asked("dot apply"), 0, "{ended:?}");
-    assert!(
-        !ended.ok() && ended.err.contains("changed meanwhile"),
-        "{ended:?}"
-    );
+    // (The second words are of the look before that one, which a slow machine may take only by then.)
+    let is_said = ["changed meanwhile", "changed while the backup"];
+    let is_said = is_said.iter().any(|words| ended.err.contains(words));
+    assert!(!ended.ok() && is_said, "{ended:?}");
     assert_eq!(
         std::fs::read(place.world.home().join(".rc")).unwrap(),
         b"saved\n"
@@ -1244,6 +1459,17 @@ fn an_index_that_is_held_for_a_moment_is_waited_for() {
         place.ws(&["baseline", "snapshot"], &[])
     });
     assert!(ended.ok() && ended.out.contains("backed up"), "{ended:?}");
+    // And what only opens the store, without that question: the list says what the index knows.
+    let held = close_to_readers(&place.index());
+    let ended = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        place.ws(&["baseline", "status"], &[])
+    });
+    let is_read = ended.out.trim_end().ends_with(" file(s) recorded");
+    assert!(is_read && !ended.out.contains(": 0 file"), "{ended:?}");
 }
 
 /// What a `ws` leaves that is killed while it writes, or right after it, before the file has its place: of a

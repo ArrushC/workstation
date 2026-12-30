@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index what_is_saved_during_the_last_check_of_an_apply_stays
+# noticed-by: interrupted_index what_is_saved_during_the_last_check_stays_whatever_is_set
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -387,7 +387,7 @@
+     if store::refuses("nothing applied") {
+         return Decision::Stop;
+     }
+-    if let Some((path, _)) = seen.iter().find(|it| !fs::is_as_seen(it)) {
++    if let Some((path, _)) = seen.iter().take(0).find(|it| !fs::is_as_seen(it)) {
+         let path = path.display();
+         err(&format!(
+             "wsa: nothing applied: {path}: {}. Run it again.",

@@ -381,11 +381,13 @@ impl Session<'_> {
         if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
             let _ = std::process::Command::new(program).status();
         }
+        // (The file last: both of these can take a while.)
+        let is_listed = still_there() && !store::refuses("nothing was changed");
         let now = crate::core::fs::read_bytes(&file);
         let unchanged = now
             .as_ref()
             .is_ok_and(|now| crate::core::fs::fingerprint(&file, now.as_deref()) == seen);
-        if !unchanged || !still_there() || store::refuses("nothing was changed") {
+        if !is_listed || !unchanged {
             refuse(&format!(
                 "{path}, the edit mise lists for it, or the baseline index changed while the backup was \
                  being written, so mise was not run. Look at it again."

@@ -81,6 +81,11 @@ pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
     }
 }
 
+/// Whether what is at a path still has the fingerprint that was taken of it. What cannot be read is no yes.
+pub fn is_as_seen((path, was): &(std::path::PathBuf, Fingerprint)) -> bool {
+    at_last(|| read_bytes(path)).is_ok_and(|now| fingerprint(path, now.as_deref()) == *was)
+}
+
 /// The file's permission bits, or `default` when it cannot be asked (or on Windows).
 pub fn mode_bits(path: Option<&Path>, default: u32) -> u32 {
     #[cfg(unix)]
@@ -508,15 +513,20 @@ pub fn seen(path: &Path, most: u64) -> io::Result<Seen> {
     }
 }
 
-/// `seen`, and asked again where the file is only held for now (`is_held`).
-pub fn seen_at_last(path: &Path, most: u64) -> io::Result<Seen> {
+/// What `ask` says of a file, and asked again where that is only held for now (`is_held`).
+pub fn at_last<T>(ask: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let started = std::time::Instant::now();
     loop {
-        match seen(path, most) {
+        match ask() {
             Err(error) if is_held(&error, started) => std::thread::sleep(A_MOMENT),
             now => return now,
         }
     }
+}
+
+/// `seen`, asked so.
+pub fn seen_at_last(path: &Path, most: u64) -> io::Result<Seen> {
+    at_last(|| seen(path, most))
 }
 
 fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
@@ -667,7 +677,7 @@ pub fn resolved(path: &Path) -> PathBuf {
     let (dir, rest) = found.unwrap_or((path.clone(), Path::new("")));
     // (After what is not there `..` leads back, to what may be there.)
     rest.components().fold(dir, |at, part| match part {
-        std::path::Component::ParentDir => beside(&at).to_path_buf(),
+        std::path::Component::ParentDir => at.parent().unwrap_or(&at).to_path_buf(),
         part => at.join(part).canonicalize().unwrap_or(at.join(part)),
     })
 }
@@ -1367,13 +1377,21 @@ mod tests {
     fn a_path_is_resolved_as_far_as_it_is_there() {
         let dir = scratch("resolved").canonicalize().unwrap();
         std::fs::create_dir_all(dir.join("real").join("in")).unwrap();
-        link(&dir.join("real"), &dir.join("link"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        // (One of the other kind does not say on Windows where it leads.)
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(dir.join("real"), dir.join("link")).unwrap();
         let is = |path: &str| resolved(&dir.join(path));
         assert_eq!(is("link/in"), dir.join("real/in"));
         assert_eq!(is("link/new/one"), dir.join("real/new/one"));
         assert_eq!(is("new/one/../two"), dir.join("new/two"));
         assert_eq!(is("new/../link/in"), dir.join("real/in"));
         assert_eq!(is("new/../link/later"), dir.join("real/later"));
+        #[cfg(unix)]
+        for path in ["/ws-is-not-there/../../one", "/../one"] {
+            assert_eq!(resolved(Path::new(path)), Path::new("/one"), "{path}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -2,7 +2,7 @@
 # noticed-by: replacement a_dotfile_that_is_saved_while_windows_tries_again_stays
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -603,7 +603,7 @@
+@@ -608,7 +608,7 @@
              Err(error) if error.kind() == io::ErrorKind::NotFound => false,
              // (It cannot be told now: it is asked again.)
              Err(_) => continue,

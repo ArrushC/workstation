@@ -1,7 +1,7 @@
 # noticed-by: interrupted_index what_an_apply_overwrites_is_asked_about_where_no_copy_may_be_kept
 --- a/crates/ws/src/dotfiles/apply.rs
 +++ b/crates/ws/src/dotfiles/apply.rs
-@@ -426,6 +426,10 @@
+@@ -450,6 +450,10 @@
          return Err(Problem::CouldntRun(error.clone()));
      }
      let exposed = super::reconcile::exposed(&store, &model);
@@ -10,5 +10,5 @@
 +    }
 +    let exposed = None;
      let checked = model.items.len();
-     let mut risky = Vec::new();
-     let mut unseen = BTreeMap::new();
+     let seen = model.items.iter().flat_map(|it| it.seen.clone());
+     let seen = seen.collect();

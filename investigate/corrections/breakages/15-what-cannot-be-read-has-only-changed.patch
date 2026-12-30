@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index why_a_file_cannot_be_compared_is_said
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -745,7 +745,7 @@
+         (Ok(_), Ok(before)) => before,
+         (still, before) => {
+             // (Of one that cannot be read the first says only that it changed.)
+-            let why = [still.err(), before.err()].map(Option::unwrap_or_default);
++            let why = [still.err(), before.err().filter(|_| false)].map(Option::unwrap_or_default);
+             red_err(&format!("nothing written: {}", why.join(" ").trim()));
+             report_backup(&set);
+             return false;

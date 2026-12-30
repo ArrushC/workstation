@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_file_that_mise_tracks_changes_nothing_for_the_others
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1265,7 +1265,7 @@
+     let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
+     let mut around = managed.chain(&model.others).chain(&repo);
+     // (What has no name has nothing in it: mise names no source for a file that it tracks.)
+-    let dir = around.find(|dir| !dir.as_os_str().is_empty() && own.starts_with(real(dir)))?;
++    let dir = around.find(|dir| own.starts_with(real(dir)))?;
+     Some(format!(
+         "ws would keep copies of private files in {}, which mise manages or git has. Have its state directory \
+          elsewhere (WS_STATE_DIR), and look at what is in this one by now",

@@ -21,9 +21,10 @@
 //! the whole check runs a third time, after the copies are written: every managed file, so
 //! one that was safe and became at risk meanwhile stops the apply too.
 //!
-//! What remains: from that third check until mise writes each file, nothing looks again.
-//! That is the time mise takes to start, run its pre-dotfiles hook (silent, having been told
-//! a backup exists) and reach the file. A file saved in that window is overwritten, with its
+//! What remains: right before mise is started every managed file is read once more, and from
+//! then until mise writes each one, nothing looks again. That is the time mise takes to
+//! start, run its pre-dotfiles hook (silent, having been told a backup exists) and reach the
+//! file. A file saved in that window is overwritten, with its
 //! earlier bytes in the backup if it was already at risk and no copy at all if it was not.
 //! Closing it would take a lock every editor honoured; nothing here pretends to.
 //!
@@ -57,7 +58,7 @@ use super::backup::{BackupSet, LOCAL_EDIT};
 use super::diffs::{self, Paint};
 use super::model::{self, Item, Load};
 use super::store::{self, Store};
-use crate::core::{paths, process, term};
+use crate::core::{fs, paths, process, term};
 
 const RAW: &str = "mise -C ~ bootstrap --only dotfiles --yes";
 
@@ -122,14 +123,12 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
         return ExitCode::FAILURE;
     }
     // Not while the baseline index is interrupted, whatever is set: asked before anything else is,
-    // and again right before mise is started.
-    let is_refused = || store::refuses("nothing applied");
-    if is_refused() {
+    // and again right before mise is started (`last_look`).
+    if store::refuses("nothing applied") {
         return ExitCode::FAILURE;
     }
     // Whatever goes wrong while deciding, a panic included, nothing is applied.
     match std::panic::catch_unwind(|| decide(refusal)) {
-        Ok(Decision::Apply { .. }) if is_refused() => ExitCode::FAILURE,
         Ok(Decision::Apply { backed_up }) => bootstrap(args, backed_up),
         Ok(Decision::Stop) => ExitCode::FAILURE,
         Err(_) => {
@@ -266,6 +265,8 @@ struct Found {
     risky: Vec<(Item, &'static str)>,
     /// How many managed files were looked at.
     checked: usize,
+    /// Every one of them, here and in the repo, as it was read.
+    seen: Vec<(PathBuf, fs::Fingerprint)>,
     /// mise named no config root though it listed files: that one check could not run.
     no_root: bool,
     store_root: PathBuf,
@@ -309,7 +310,7 @@ fn decide(refusal: Option<String>) -> Decision {
             found.checked
         ));
         // The pre-dotfiles hook looks again as mise applies, and backs up what it finds.
-        return Decision::Apply { backed_up: false };
+        return last_look(false, &found.seen);
     }
     if !confirm(&found.risky, &home) {
         return Decision::Stop;
@@ -343,28 +344,31 @@ fn decide(refusal: Option<String>) -> Decision {
             // The whole check, a third time: not only the files just copied. A managed file
             // that was safe and is now at risk has no copy, and the hook is about to be told
             // not to take one.
-            if let Err(problem) = still_as_shown(
+            let last = match still_as_shown(
                 &fresh,
                 &home,
                 "while the backup was being written",
                 "after the backup",
             ) {
-                err(&format!(
-                    "wsa: nothing applied: {problem} (What was backed up before that is in {dir}.)"
-                ));
-                return Decision::Stop;
-            }
+                Ok(last) => last,
+                Err(problem) => {
+                    err(&format!(
+                        "wsa: nothing applied: {problem} (What was backed up before that is in {dir}.)"
+                    ));
+                    return Decision::Stop;
+                }
+            };
             out(&format!(
                 "wsa: backed up {count} file(s) first: {dir}  (ws reconcile --backups)"
             ));
-            Decision::Apply { backed_up: true }
+            last_look(true, &last.seen)
         }
         Err(problem) if no_backup => {
             warn(&format!(
                 "wsa: {problem} WS_NO_BACKUP=1 is set, so the apply goes ahead without that backup: what it \
                  overwrites may not be recoverable."
             ));
-            Decision::Apply { backed_up: false }
+            last_look(false, &fresh.seen)
         }
         Err(problem) => {
             err(&format!(
@@ -376,13 +380,31 @@ fn decide(refusal: Option<String>) -> Decision {
     }
 }
 
+/// Right before mise is started: nothing is applied while the baseline index is interrupted, or if a file
+/// is not as it was `seen` (none is given where the check could not run). Since the check read them it had
+/// templates rendered, and what a person saved then may be in no copy.
+fn last_look(backed_up: bool, seen: &[(PathBuf, fs::Fingerprint)]) -> Decision {
+    if store::refuses("nothing applied") {
+        return Decision::Stop;
+    }
+    if let Some((path, _)) = seen.iter().find(|it| !fs::is_as_seen(it)) {
+        let path = path.display();
+        err(&format!(
+            "wsa: nothing applied: {path}: {}. Run it again.",
+            fs::SAVED
+        ));
+        return Decision::Stop;
+    }
+    Decision::Apply { backed_up }
+}
+
 fn couldnt_run(why: &str, no_backup: bool) -> Decision {
     if no_backup {
         warn(&format!(
             "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so applying without it: a \
              local edit the apply overwrites may not be recoverable."
         ));
-        return Decision::Apply { backed_up: false };
+        return last_look(false, &[]);
     }
     err(&format!(
         "wsa: nothing applied: the local-edit check couldn't run ({why}). Without it, a local edit the apply \
@@ -402,6 +424,8 @@ fn check(home: &Path) -> Result<Found, Problem> {
     if env_is_1("WS_DEBUG_PANIC_IN_CHECK") {
         panic!("WS_DEBUG_PANIC_IN_CHECK");
     }
+    // (First, as it can wait for another `ws`: what is saved after mise judged a file counts as deployed.)
+    let store = Store::open_default();
     let doc = model::status().map_err(Problem::CouldntRun)?;
     let root = config_root(&doc);
     if let Some(root) = root
@@ -414,7 +438,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
             .get("files")
             .and_then(Value::as_array)
             .is_some_and(|files| !files.is_empty());
-    let store = Store::open_default().map_err(|error| Problem::CouldntRun(format!("{error:#}")))?;
+    let store = store.map_err(|error| Problem::CouldntRun(format!("{error:#}")))?;
     let mut model = model::load(
         &store,
         Load {
@@ -427,6 +451,8 @@ fn check(home: &Path) -> Result<Found, Problem> {
     }
     let exposed = super::reconcile::exposed(&store, &model);
     let checked = model.items.len();
+    let seen = model.items.iter().flat_map(|it| it.seen.clone());
+    let seen = seen.collect();
     let mut risky = Vec::new();
     let mut unseen = BTreeMap::new();
     for mut item in std::mem::take(&mut model.items) {
@@ -446,7 +472,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
                 // Not known: it stays at risk, and is shown without a diff. What can be
                 // seen of the replacement is kept, so a change in that is still a change.
                 Err(unknown) => {
-                    let template = crate::core::fs::read_bytes(&item.source)
+                    let template = fs::read_bytes(&item.source)
                         .ok()
                         .flatten()
                         .unwrap_or_default();
@@ -463,6 +489,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
     Ok(Found {
         risky,
         checked,
+        seen,
         no_root,
         store_root: store.root().to_path_buf(),
         exposed,

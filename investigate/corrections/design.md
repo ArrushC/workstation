@@ -39,3 +39,13 @@ independent reviews of the first one found, and their tests. Written before it r
   programs see that reparse point and that it is hidden from all programs outside of the Windows directory. If `ws`
   ends with 0 on the synchronised file and the file has the new content, it is hidden from it, and the finding is
   left for other kinds of reparse points; if it ends with 1, the draft has to change.
+
+**What the fourth commit showed.** `cloud.ps1`: `ws` ended with 0 on the synchronised file, and the new content was
+there: the reparse point is hidden from it. All 12 breakages were noticed. One test failed,
+`a_path_is_resolved_as_far_as_it_is_there`: it made a link of the kind for files to a directory, which Windows does
+not open by itself. The test is put right. What it showed stays: below such a link, what is not there yet is not
+recognised as being in the directory that it leads to.
+
+**Fifth commit** (`stage`: `corrected`): the third draft, with what the same two readers found in the second. Written
+before it ran: every test of `tests.txt` passes, the seven new ones too, and so does the whole suite; each of the 15
+breakages is noticed (13 to 15 are new; 8 is now about opening the store).

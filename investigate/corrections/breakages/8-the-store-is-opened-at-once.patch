@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_index_that_is_held_for_a_moment_is_waited_for
+--- a/crates/ws/src/dotfiles/store.rs
++++ b/crates/ws/src/dotfiles/store.rs
+@@ -543,7 +543,7 @@
+     /// The index as it is on disk.
+     fn read(&self) -> (IndexState, Map<String, Value>) {
+         let none = Map::new;
+-        let raw = match fs::at_last(|| std::fs::read(&self.index_path)) {
++        let raw = match std::fs::read(&self.index_path) {
+             Ok(raw) => raw,
+             Err(error)
+                 if error.kind() == std::io::ErrorKind::NotFound
