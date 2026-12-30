@@ -1294,17 +1294,18 @@ fn what_is_saved_while_mise_lists_its_edits_stays() {
 #[test]
 fn why_a_file_cannot_be_compared_is_said() {
     let place = edited("no-file-now");
-    let steps = "move-away\thome/.rc\thome/gone\nmake-dir\thome/.rc\n";
-    place.world.write("fake/meanwhile.between", steps);
+    let file = "home/.config/mise/dotfiles/rc";
+    let steps = format!("move-away\t{file}\thome/gone\nmake-dir\t{file}\n");
+    place.world.write("fake/meanwhile.between", &steps);
     place.world.write("fake/meanwhile.between-at", "\t1\n");
     let run = format!("bin/meanwhile{}", std::env::consts::EXE_SUFFIX);
     let run = place.world.root.join(run);
     let run = [("WS_DEBUG_RUN_AFTER_BACKUP", run.to_str().unwrap())];
-    let ended = place.ws(&["reconcile", "--apply", "~/.rc", "--yes"], &run);
+    let ended = place.ws(&["reconcile", "--record", "~/.rc", "--yes"], &run);
     assert_eq!(ended.code, Some(1), "{ended:?}");
     let is_said = ended
         .err
-        .contains("~/.rc cannot be compared with what is in the backup (");
+        .contains("dotfiles/rc cannot be compared with what is in the backup (");
     assert!(is_said, "{ended:?}");
     assert!(place.changes_by_mise().is_empty());
 }
@@ -1358,47 +1359,50 @@ fn what_an_apply_overwrites_is_asked_about_where_no_copy_may_be_kept() {
     assert_eq!(place.everything(), before);
 }
 
-/// Right before `ws` has mise replace a file it looks at it once more: the question before that, whether anything
-/// may be changed at all, can take a while (another `ws` has the index), in which a person saves it.
+/// Right before `ws` has mise replace a file it looks at it once more, and at the one in the repo: the question
+/// before that, whether anything may be changed at all, can take a while (another `ws` has the index), in which a
+/// person saves one of them.
 #[test]
 fn what_is_saved_right_before_mise_is_started_stays() {
-    let place = edited("before-mise");
-    place.world.write("fake/meanwhile.between", INTERRUPT);
-    place.world.write("fake/meanwhile.between-at", "\t1\n");
-    let run = format!("bin/meanwhile{}", std::env::consts::EXE_SUFFIX);
-    let run = place.world.root.join(run);
-    place.world.write("fake/meanwhile.hold", "20");
-    let args = ["reconcile", "--apply", "~/.rc", "--yes"];
-    let command = place.command(
-        &args,
-        &[("WS_DEBUG_RUN_AFTER_BACKUP", run.to_str().unwrap())],
-    );
-    let running = left::start(command, "");
-    let started = std::time::Instant::now();
-    while place.index().exists() && started.elapsed() < Duration::from_secs(20) {
-        std::thread::sleep(Duration::from_millis(5));
+    for (n, file) in ["home/.rc", "home/.config/mise/dotfiles/rc"]
+        .into_iter()
+        .enumerate()
+    {
+        let place = edited(&format!("before-mise-{n}"));
+        place.world.write("fake/meanwhile.between", INTERRUPT);
+        place.world.write("fake/meanwhile.between-at", "\t1\n");
+        let run = format!("bin/meanwhile{}", std::env::consts::EXE_SUFFIX);
+        let run = place.world.root.join(run);
+        place.world.write("fake/meanwhile.hold", "20");
+        let command = place.command(
+            &["reconcile", "--apply", "~/.rc", "--yes"],
+            &[("WS_DEBUG_RUN_AFTER_BACKUP", run.to_str().unwrap())],
+        );
+        let running = left::start(command, "");
+        let started = std::time::Instant::now();
+        while place.index().exists() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let lock = held(&place);
+        place.world.write("work/stop", "");
+        // (By then it waits for the lock: the files have been looked at.)
+        std::thread::sleep(Duration::from_millis(700));
+        place.world.write(file, "saved\n");
+        std::fs::rename(
+            place.dotfiles().join(".baseline.json.ws-tmp-77"),
+            place.index(),
+        )
+        .unwrap();
+        drop(lock);
+        let ended = running.finish();
+        assert_eq!(place.asked("dot apply"), 0, "{ended:?}");
+        // (The second words are of the look before that one, which a slow machine may take only by then.)
+        let is_said = ["changed meanwhile", "changed while the backup"];
+        let is_said = is_said.iter().any(|words| ended.err.contains(words));
+        assert!(!ended.ok() && is_said, "{ended:?}");
+        let saved = std::fs::read(place.world.root.join(file)).unwrap();
+        assert_eq!(saved, b"saved\n");
     }
-    let lock = held(&place);
-    place.world.write("work/stop", "");
-    // (By then it waits for the lock: the files have been looked at.)
-    std::thread::sleep(Duration::from_millis(700));
-    place.world.write("home/.rc", "saved\n");
-    std::fs::rename(
-        place.dotfiles().join(".baseline.json.ws-tmp-77"),
-        place.index(),
-    )
-    .unwrap();
-    drop(lock);
-    let ended = running.finish();
-    assert_eq!(place.asked("dot apply"), 0, "{ended:?}");
-    // (The second words are of the look before that one, which a slow machine may take only by then.)
-    let is_said = ["changed meanwhile", "changed while the backup"];
-    let is_said = is_said.iter().any(|words| ended.err.contains(words));
-    assert!(!ended.ok() && is_said, "{ended:?}");
-    assert_eq!(
-        std::fs::read(place.world.home().join(".rc")).unwrap(),
-        b"saved\n"
-    );
 }
 
 /// What a person saves while mise finishes is not what mise deployed, and is not recorded as that: a record of

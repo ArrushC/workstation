@@ -235,8 +235,8 @@ fn snapshot(refusal: Option<String>) -> u8 {
                 Some(files) => {
                     term::fail(&format!(
                         "PRE-APPLY BACKUP FAILED: couldn't copy {files}. The apply is stopped, so they aren't \
-                         overwritten without a backup. Keep them with ws reconcile (record or merge), or fix \
-                         what stopped the backup, then run it again; to overwrite them without one, set \
+                         overwritten without a backup. Fix what stopped the backup, or keep them with ws \
+                         reconcile (record or merge), then run it again; to overwrite them without one, set \
                          WS_BACKED_UP=1 for that run."
                     ));
                     STOP_APPLY

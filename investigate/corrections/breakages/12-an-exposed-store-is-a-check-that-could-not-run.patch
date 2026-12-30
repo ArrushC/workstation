@@ -1,7 +1,7 @@
 # noticed-by: interrupted_index what_an_apply_overwrites_is_asked_about_where_no_copy_may_be_kept
 --- a/crates/ws/src/dotfiles/apply.rs
 +++ b/crates/ws/src/dotfiles/apply.rs
-@@ -450,6 +450,10 @@
+@@ -451,6 +451,10 @@
          return Err(Problem::CouldntRun(error.clone()));
      }
      let exposed = super::reconcile::exposed(&store, &model);

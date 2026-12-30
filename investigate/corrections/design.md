@@ -49,3 +49,7 @@ recognised as being in the directory that it leads to.
 **Fifth commit** (`stage`: `corrected`): the third draft, with what the same two readers found in the second. Written
 before it ran: every test of `tests.txt` passes, the seven new ones too, and so does the whole suite; each of the 15
 breakages is noticed (13 to 15 are new; 8 is now about opening the store).
+
+**Sixth commit**: the same with what the last reading of the third draft found (no new line of the program): the words
+of the hook, the repo's file right before mise is started, and nothing that mise writes is read in another way than it
+was before. The fifth run is left to end; the expectations are the same.

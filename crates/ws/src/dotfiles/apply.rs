@@ -23,9 +23,9 @@
 //!
 //! What remains: right before mise is started every managed file is read once more, and from
 //! then until mise writes each one, nothing looks again. That is the time mise takes to
-//! start, run its pre-dotfiles hook (silent, having been told a backup exists) and reach the
-//! file. A file saved in that window is overwritten, with its
-//! earlier bytes in the backup if it was already at risk and no copy at all if it was not.
+//! start, run its pre-dotfiles hook (which looks again, unless it was told that a backup
+//! exists) and reach the file. A file saved in that window is overwritten, with its earlier
+//! bytes in the backup if it was already at risk and no copy at all if it was not.
 //! Closing it would take a lock every editor honoured; nothing here pretends to.
 //!
 //! Where mise can show no diff for a template (a live file that is not valid UTF-8, a patch
@@ -424,7 +424,8 @@ fn check(home: &Path) -> Result<Found, Problem> {
     if env_is_1("WS_DEBUG_PANIC_IN_CHECK") {
         panic!("WS_DEBUG_PANIC_IN_CHECK");
     }
-    // (First, as it can wait for another `ws`: what is saved after mise judged a file counts as deployed.)
+    // (First, as it can wait for another `ws`: what is saved after mise called a template applied counts as
+    // deployed.)
     let store = Store::open_default();
     let doc = model::status().map_err(Problem::CouldntRun)?;
     let root = config_root(&doc);

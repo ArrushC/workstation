@@ -724,17 +724,17 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
         let _ = Command::new(program).status();
     }
-    // (Read whole, however large it is: so was the copy.)
-    let seen = |path: &&Path| {
+    // (Read whole, however large it is: so was the copy. What mise writes is looked at below.)
+    let seen = |w: &Write| {
         let why = |error| {
             format!(
                 "{} cannot be compared with what is in the backup ({error}).",
-                tilde(path)
+                tilde(&w.path)
             )
         };
-        fs::seen_at_last(path, u64::MAX).map_err(why)
+        fs::seen_at_last(&w.path, u64::MAX).map_err(why)
     };
-    let before: Result<Vec<_>, _> = to_keep.iter().map(seen).collect();
+    let before: Result<Vec<_>, _> = p.writes.iter().map(seen).collect();
     let still = stale(p, home).map_err(|moved| {
         format!(
             "{moved} changed while the backup was being written, so the plan no longer shows what would \
