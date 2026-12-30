@@ -1,0 +1,13 @@
+# noticed-by: lib core::fs::tests::what_is_put_back_is_called_so_only_once_it_was_read_again
+# noticed-by: lib core::fs::tests::a_dotfile_that_cannot_be_compared_when_windows_tries_again_stays
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -506,7 +506,7 @@
+     let started = std::time::Instant::now();
+     loop {
+         match seen(path, most) {
+-            Err(error) if is_held(&error, started) => std::thread::sleep(A_MOMENT),
++            Err(error) if false && is_held(&error, started) => std::thread::sleep(A_MOMENT),
+             now => return now,
+         }
+     }

@@ -26,7 +26,8 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use super::backup::{LOCAL_EDIT, NO_BASELINE};
-use super::model::{self, Load};
+use super::model::{self, Load, Model};
+use super::reconcile;
 use super::store::{self, Store};
 use crate::core::{paths, term};
 use crate::workspace::registry;
@@ -103,7 +104,7 @@ fn put_back(digest: &str) -> u8 {
         Ok(true) => out("ws: it is put back. Delete what was to replace it when all is well again"),
         Ok(false) => err(
             "ws: nothing was put back: no file that was to replace one, and can be read whole, has that \
-             digest",
+             digest (only the newest are looked at: those that are named)",
         ),
         Err(why) => err(&format!("ws: it was not put back as asked: {why}")),
     }
@@ -157,7 +158,7 @@ fn record(refusal: Option<String>) -> u8 {
                 home: &home,
             },
         );
-        if let Some(error) = model.errors.first() {
+        if let Some(error) = why_not(&store, &model) {
             err(&format!("ws baseline: not recorded ({error})"));
             return Ok(());
         }
@@ -173,6 +174,12 @@ fn record(refusal: Option<String>) -> u8 {
         ));
     }
     0
+}
+
+/// Why nothing can be said of the managed files, or no copy of one kept.
+pub(super) fn why_not(store: &Store, model: &Model) -> Option<String> {
+    let first = model.errors.first().cloned();
+    first.or_else(|| reconcile::exposed(store, model))
 }
 
 /// What the pre-apply check found.
@@ -273,8 +280,8 @@ fn check() -> Result<Checked, String> {
             home: &home,
         },
     );
-    if let Some(error) = model.errors.first() {
-        return Err(error.clone());
+    if let Some(error) = why_not(&store, &model) {
+        return Err(error);
     }
     let (set, failed) = model::snapshot(&model, store.root()).map_err(say)?;
     let saved = set

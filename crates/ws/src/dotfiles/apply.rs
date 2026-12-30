@@ -416,8 +416,8 @@ fn check(home: &Path) -> Result<Found, Problem> {
             home,
         },
     );
-    if let Some(error) = model.errors.first() {
-        return Err(Problem::CouldntRun(error.clone()));
+    if let Some(error) = super::hook::why_not(&store, &model) {
+        return Err(Problem::CouldntRun(error));
     }
     let checked = model.items.len();
     let mut risky = Vec::new();

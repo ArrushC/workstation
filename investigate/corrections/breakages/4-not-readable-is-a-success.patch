@@ -1,0 +1,11 @@
+# noticed-by: lib core::fs::tests::what_is_put_back_is_called_so_only_once_it_was_read_again
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -474,6 +474,7 @@
+         (_, now) if temp.is_in_place(&now, &data) => return Ok(true),
+         (Err(error), _) => return Err(why(error)),
+         (Ok(()), Ok(_)) => CHANGED.to_string(),
++        (Ok(()), Err(_)) if true => return Ok(true),
+         (Ok(()), Err(error)) => format!("it has its place, but it cannot be read again ({error})"),
+     };
+     Err(format!(

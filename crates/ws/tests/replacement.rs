@@ -543,7 +543,7 @@ fn what_is_kept_is_kept_somewhere_whatever_the_private_directory_is() {
                 &target,
                 NEW,
                 None,
-                fs::seen(&target).ok(),
+                &fs::seen(&target, u64::MAX).unwrap(),
             );
             #[cfg(unix)]
             {
@@ -609,14 +609,17 @@ fn a_file_on_another_file_system_is_not_written_beside_itself() {
     };
     let target = place.target();
     std::fs::write(&target, OLD).unwrap();
-    let (dirs, before) = ([&*other.0, &other.0.join("kept")], fs::seen(&target).ok());
+    let (dirs, before) = (
+        [&*other.0, &other.0.join("kept")],
+        fs::seen(&target, u64::MAX).unwrap(),
+    );
     // (A directory that nothing can be made in: what were written beside the file would fail otherwise.)
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&place.0, std::fs::Permissions::from_mode(0o500)).unwrap();
     }
-    let ended = fs::atomic_write_by(dirs, &target, NEW, None, before);
+    let ended = fs::atomic_write_by(dirs, &target, NEW, None, &before);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -903,9 +906,9 @@ fn a_dotfile_that_is_saved_while_windows_tries_again_stays() {
             drop(held);
         }
     });
-    let before = fs::seen(&target).ok();
+    let before = fs::seen(&target, u64::MAX).unwrap();
     let dirs = [&*place.0, &place.0.join("kept")];
-    let ended = fs::atomic_write_by(dirs, &target, NEW, None, before);
+    let ended = fs::atomic_write_by(dirs, &target, NEW, None, &before);
     editor.join().unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), LATER, "{ended:?}");
     assert!(ended.is_err());

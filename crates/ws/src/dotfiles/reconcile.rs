@@ -724,29 +724,31 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
         let _ = Command::new(program).status();
     }
-    let before: Vec<_> = p.writes.iter().map(|w| fs::seen(&w.path).ok()).collect();
-    if let Err(moved) = stale(p, home) {
-        red_err(&format!(
-            "nothing written: {moved} changed while the backup was being written, so the plan no longer \
-             shows what would be written. Look at it again and choose afresh."
-        ));
-        report_backup(&set);
-        return false;
-    }
+    // (Read whole, however large it is: so was the copy.)
+    let seen = |w: &Write| fs::seen(&w.path, u64::MAX).map_err(|_| tilde(&w.path));
+    let before: Result<Vec<_>, _> = p.writes.iter().map(seen).collect();
+    let before = match stale(p, home).and(before) {
+        Ok(before) => before,
+        Err(moved) => {
+            red_err(&format!(
+                "nothing written: {moved} changed while the backup was being written, so the plan no \
+                 longer shows what would be written. Look at it again and choose afresh."
+            ));
+            report_backup(&set);
+            return false;
+        }
+    };
     #[cfg(test)]
     fs::cut_short::reached("to be changed");
     let kept = store.root().join("kept");
     let mut written: Vec<String> = Vec::new();
     for (w, before) in p.writes.iter().zip(before) {
         let done = match &w.data {
-            None => match std::fs::remove_file(&w.path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            },
+            None => fs::remove_seen(&w.path, &before),
             Some(data) => {
                 // (mise deploys every file of a directory that it deploys from, and none from the root.)
                 let by = w.path.parent().filter(|_| !w.repo_side).unwrap_or(&repo);
-                fs::atomic_write_by([by, &kept], &w.path, data, w.mode, before)
+                fs::atomic_write_by([by, &kept], &w.path, data, w.mode, &before)
             }
         };
         if let Err(error) = done {
@@ -1233,28 +1235,34 @@ fn die(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// What there is to reconcile, and what agrees by now recorded. Where something is `to_change` it is an
-/// error if the store lies in what mise copies whole, links followed: what `execute` keeps there after a
-/// failure would be deployed or recorded as a dotfile.
+/// Why nothing may be put in the store: it lies in a directory that mise copies whole, or in the checkout
+/// (as what entries link to does), links followed, or would once it is made. It has copies of private
+/// files, which would be deployed or recorded as dotfiles.
+pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
+    let (own, repo) = (fs::resolved(store.root()), paths::repo().ok());
+    let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
+    let mut around = managed.chain(&repo);
+    let dir = around.find(|dir| own.starts_with(fs::resolved(dir)))?;
+    Some(format!(
+        "ws would keep copies of private files in {}, which mise copies whole or git has. Have its state \
+         directory elsewhere (WS_STATE_DIR, XDG_STATE_HOME)",
+        dir.display()
+    ))
+}
+
+/// What there is to reconcile, and what agrees by now recorded. Where the store is `exposed` nothing is
+/// recorded, and that is an error where something is `to_change`.
 pub(crate) fn looked_at(store: &mut Store, home: &Path, to_change: bool) -> Model {
     let mut model = model::load(store, Load { status: None, home });
-    let own = store.root().canonicalize().ok().filter(|_| to_change);
-    let is_around = |dir: &&PathBuf| {
-        let both = own.as_ref().zip(dir.canonicalize().ok());
-        both.is_some_and(|(own, dir)| own.starts_with(dir))
-    };
-    let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
-    let around = managed.into_iter().find(is_around).cloned();
-    if let Some(dir) = around {
-        model.errors.push(format!(
-            "nothing was changed: ws keeps its own in {}, which mise copies whole. Have it elsewhere \
-             (WS_STATE_DIR, XDG_STATE_HOME)",
-            dir.display()
-        ));
+    let exposed = exposed(store, &model);
+    if let Some(why) = exposed.as_ref().filter(|_| to_change) {
+        model.errors.push(format!("nothing was changed: {why}"));
     }
     if model.errors.is_empty() {
         model.render_templates();
-        model::record_agreed(&model, store, "observe");
+        if exposed.is_none() {
+            model::record_agreed(&model, store, "observe");
+        }
     }
     model
 }
