@@ -222,11 +222,16 @@ impl Item {
 #[derive(Debug, Default)]
 pub struct Model {
     pub entries: Vec<Rc<Entry>>,
+    /// Both sides of every other entry (a link, or a file that mise tracks, whose source is empty): `ws`
+    /// leaves those to mise.
+    pub others: Vec<PathBuf>,
     pub items: Vec<Item>,
     /// Line and block edits mise has not applied.
     pub edits: Vec<Value>,
     /// Why the model could not be built. Not empty means: nothing is known about any file.
     pub errors: Vec<String>,
+    /// The config root that mise named in the very answer that this was built from.
+    pub root: Option<String>,
     pub status_ok: bool,
 }
 
@@ -249,6 +254,8 @@ impl Model {
                 continue;
             }
             match render(&item.entry, item.live_data.as_deref()) {
+                // (mise's words are about the file as it was then, and not as it was read before.)
+                Ok(_) if !fs::is_as_seen(&item.seen[0]) => item.note = fs::SAVED.into(),
                 Ok(rendered) => {
                     item.intended = Some(rendered);
                     item.intended_known = true;
@@ -575,6 +582,36 @@ pub struct Load<'a> {
     pub home: &'a Path,
 }
 
+/// What is managed, as mise and the files say now, with the template files confirmed.
+pub fn look(store: &Store, home: &Path) -> Model {
+    confirmed(load(store, Load { status: None, home }), store, home)
+}
+
+/// `first`, where each template file that counts as deployed is what mise deployed. mise says that one is applied,
+/// and its live file is read only after that: what a person saved in between would pass for mise's. So where the
+/// baseline does not hold what was read, mise is asked once more and the file read again, and only one that was the
+/// same before and after is taken for mise's.
+pub fn confirmed(first: Model, store: &Store, home: &Path) -> Model {
+    let is_unsure = |item: &Item| {
+        item.entry.template() && item.entry.state == "applied" && item.live_data != item.base
+    };
+    let unsure = first.items.iter().filter(|it| is_unsure(it));
+    let before: Vec<_> = unsure.map(|it| it.seen[0].clone()).collect();
+    if before.is_empty() {
+        return first;
+    }
+    let mut model = load(store, Load { status: None, home });
+    // (What the first answer was about counts too, where there is no second one.)
+    model.root = model.root.or(first.root);
+    for item in &mut model.items {
+        if is_unsure(item) && !before.contains(&item.seen[0]) {
+            item.intended_known = false;
+            item.note = "it was changed while mise was asked about it".into();
+        }
+    }
+    model
+}
+
 pub fn load(store: &Store, how: Load) -> Model {
     let mut model = Model::default();
     let doc = match how.status {
@@ -588,6 +625,7 @@ pub fn load(store: &Store, how: Load) -> Model {
         },
     };
     model.status_ok = true;
+    model.root = super::apply::config_root(&doc).map(str::to_string);
     if let Err(error) = build(&mut model, store, &doc, how.home) {
         // A file could not be read or keyed: nothing can be said about any of them.
         model.errors.push(format!("{error:#}"));
@@ -722,6 +760,8 @@ fn build(model: &mut Model, store: &Store, doc: &Value, home: &Path) -> Result<(
             target,
         });
         if entry.mode != "copy" && entry.mode != "template" {
+            let sides = [&entry.path, &entry.source];
+            model.others.extend(sides.map(PathBuf::clone));
             continue; // symlink and track entries: mise's own history covers `track`
         }
         if entry.template() && entry.source.is_dir() {
@@ -1016,13 +1056,12 @@ pub fn record_agreed(model: &Model, store: &mut Store, how: &str) -> usize {
 /// matches the repo, the baseline holds it, or the apply leaves it alone.
 pub fn at_risk(item: &Item) -> Option<&'static str> {
     let live = item.live_data.as_ref()?;
-    if item.class() == Class::SourceMissing {
+    // (As it was read, not as it is by now: the answer is the same each time, and who looks again sees the change.)
+    let was_there = item.seen.get(1).is_none_or(|(_, seen)| seen.is_some());
+    if item.class() == Class::SourceMissing && !was_there {
         return None; // mise refuses the whole apply and writes nothing
     }
     if item.intended_known && item.intended.as_ref() == Some(live) {
-        return None;
-    }
-    if item.entry.template() && item.entry.state == "applied" {
         return None;
     }
     if item.has_base && item.base.as_ref() == Some(live) {
@@ -1040,7 +1079,7 @@ pub fn at_risk(item: &Item) -> Option<&'static str> {
 
 /// Before an apply: back up every live file the apply would overwrite and the baseline does
 /// not already hold (`at_risk`). Returns the set, and each such file that could not be backed
-/// up with why; one failure does not stop the others.
+/// up, or that is not as it was read any more, with why; one failure does not stop the others.
 pub fn snapshot(model: &Model, store_root: &Path) -> Result<(BackupSet, Vec<(PathBuf, String)>)> {
     let home = paths::home()?;
     let mut set = BackupSet::new(store_root, "pre-apply", &paths::repo()?, &home);
@@ -1051,6 +1090,10 @@ pub fn snapshot(model: &Model, store_root: &Path) -> Result<(BackupSet, Vec<(Pat
             failed.push((item.live.clone(), describe(&error)));
         }
     }
+    // (To keep them takes a while. What was saved meanwhile, in any of the files, is in no copy.)
+    let seen = model.items.iter().flat_map(|it| &it.seen);
+    let changed = seen.filter(|it| !fs::is_as_seen(it));
+    failed.extend(changed.map(|(path, _)| (path.clone(), fs::SAVED.to_string())));
     Ok((set, failed))
 }
 
@@ -1204,13 +1247,7 @@ mod tests {
             assert_eq!(at_risk(&model.items[0]).is_some(), is_there);
             let (set, failed) = snapshot(&model, store.root()).unwrap();
             assert_eq!(set.saved.len(), usize::from(is_there));
-            assert_eq!(
-                failed,
-                [(
-                    source,
-                    "it was changed meanwhile, or whether it was cannot be told".to_string()
-                )]
-            );
+            assert_eq!(failed, [(source, fs::SAVED.to_string())]);
         }
     }
 
@@ -1249,12 +1286,7 @@ mod tests {
             }
             let (set, failed) = snapshot(&model, store.root()).unwrap();
             assert_eq!(set.saved.len(), 1, "{saved:?}");
-            let expected = saved.map(|path| {
-                (
-                    s.dir.join(path),
-                    "it was changed meanwhile, or whether it was cannot be told".to_string(),
-                )
-            });
+            let expected = saved.map(|path| (s.dir.join(path), fs::SAVED.to_string()));
             assert_eq!(failed, expected.into_iter().collect::<Vec<_>>());
         }
     }

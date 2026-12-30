@@ -41,7 +41,7 @@ use serde_json::{Map, Value};
 
 use super::pyjson;
 use crate::core::fs::{self, PRIVATE};
-use crate::core::{owned, term, time};
+use crate::core::{term, time};
 
 /// The index format this reads and writes.
 pub const VERSION: i64 = 1;
@@ -103,22 +103,29 @@ const MOST: u64 = 16 << 20;
 
 /// Whether nothing may be changed now, because the index of this host is gone and what was to
 /// replace it may be there, or because that cannot be told: no managed dotfile, source, record or
-/// stored content, until a person has decided. That is said, with what follows from it (`so`). It
-/// has to be asked right before each change, and says nothing and does not open the store where the
-/// index is there, whatever is in it, or there is no directory that it could be in.
+/// stored content, until a person has decided. So also where the index is there and cannot be read, or
+/// nobody knows where it would be. That is said, with what follows from it (`so`). It has to be asked
+/// right before each change, and says nothing and does not open the store where the index can be read,
+/// whatever is in it, or there is no directory that it could be in.
 pub fn refuses(so: &str) -> bool {
     use IndexState::{Interrupted, Unreadable};
-    let index = crate::core::paths::state_dir().map(|dir| dir.join("dotfiles/baseline.json"));
-    let is_known = index.is_ok_and(|index| match owned::identity(&index) {
-        Ok(_) => !fs::leads_nowhere(&index),
-        Err(error) => error.kind() == std::io::ErrorKind::NotADirectory,
+    let is_open = crate::core::paths::state_dir().map(|dir| {
+        let root = dir.join("dotfiles");
+        let is_nowhere = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotADirectory;
+        // (Where another program holds it for a moment, the store waits for it.)
+        let is_known = std::fs::read(root.join("baseline.json")).map_or_else(is_nowhere, |_| true);
+        // (Without a home no index counts as this one's: that something lies there is seen all the same.)
+        let home = crate::core::paths::home_string().unwrap_or_default();
+        !is_known
+            && matches!(
+                Store::open(&root, &home).state,
+                Interrupted(_) | Unreadable(_)
+            )
     });
-    if is_known {
-        return false;
-    }
-    let is_open = |store: Store| matches!(store.state, Interrupted(_) | Unreadable(_));
-    if !Store::open_default().is_ok_and(is_open) {
-        return false;
+    match is_open {
+        Ok(false) => return false,
+        Ok(true) => {}
+        Err(error) => term::warn(&format!("{error:#}")),
     }
     term::fail(&format!(
         "{so}: whether a replacement of the baseline index was interrupted has to be settled first, as \
@@ -210,7 +217,7 @@ impl Store {
     /// Put back the index that a person chose by its `digest`, under the lock. `false`: none is so.
     pub fn put_back(digest: &str) -> anyhow::Result<bool> {
         let root = crate::core::paths::state_dir()?.join("dotfiles");
-        if !root.is_dir() {
+        if fs::is_gone(&root) && !fs::leads_nowhere(&root) {
             return Ok(false); // (and the lock would make it)
         }
         let store = Store::at(&root, &crate::core::paths::home_string()?, LOCK_TIMEOUT);
@@ -536,7 +543,7 @@ impl Store {
     /// The index as it is on disk.
     fn read(&self) -> (IndexState, Map<String, Value>) {
         let none = Map::new;
-        let raw = match std::fs::read(&self.index_path) {
+        let raw = match fs::at_last(|| std::fs::read(&self.index_path)) {
             Ok(raw) => raw,
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
@@ -628,7 +635,17 @@ impl Store {
     /// file the Python locks the same way, so the two exclude each other. It goes when the
     /// process does, so a crash never leaves the store locked.
     pub fn lock(&self) -> Result<StoreLock, String> {
-        let path = self.root.join("baseline.lock");
+        self.lock_file("baseline.lock")
+    }
+
+    /// The same for two `ws reconcile` that change dotfiles: one after another. (Held while mise writes one,
+    /// and while the index is saved under its own lock. An apply does not take it.)
+    pub fn lock_changes(&self) -> Result<StoreLock, String> {
+        self.lock_file("reconcile.lock")
+    }
+
+    fn lock_file(&self, name: &str) -> Result<StoreLock, String> {
+        let path = self.root.join(name);
         let open = || -> std::io::Result<File> {
             fs::private_dir(&self.root)?;
             let mut options = std::fs::OpenOptions::new();
@@ -643,15 +660,15 @@ impl Store {
         let file = open().map_err(|error| format!("can't open {} ({error})", path.display()))?;
         let deadline = Instant::now() + self.lock_timeout;
         loop {
-            match file.try_lock() {
+            let why = match file.try_lock() {
                 Ok(()) => return Ok(StoreLock { file }),
-                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::WouldBlock) => "another ws held".to_string(),
                 // Tried again until the deadline, as the Python does with any error here.
-                Err(std::fs::TryLockError::Error(_)) => {}
-            }
+                Err(std::fs::TryLockError::Error(error)) => format!("no lock ({error}) on"),
+            };
             if Instant::now() > deadline {
                 return Err(format!(
-                    "another ws held {} for {:.0}s",
+                    "{why} {} for {:.0}s",
                     path.display(),
                     self.lock_timeout.as_secs_f64()
                 ));
@@ -699,7 +716,9 @@ pub fn secure(root: &Path) {
         let loose = |path: &Path| {
             std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o077 != 0)
         };
-        if !root.is_dir() || !loose(root) {
+        // (Nor is anything touched in a directory that has only the name of a store: a checkout has a `dotfiles`.)
+        let ours = ["baseline.json", "blobs", "backups"];
+        if !ours.iter().any(|name| root.join(name).exists()) || !loose(root) {
             return;
         }
         fn walk(dir: &Path) {

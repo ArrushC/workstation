@@ -81,6 +81,11 @@ pub fn fingerprint(path: &Path, data: Option<&[u8]>) -> Fingerprint {
     }
 }
 
+/// Whether what is at a path still has the fingerprint that was taken of it. What cannot be read is no yes.
+pub fn is_as_seen((path, was): &(std::path::PathBuf, Fingerprint)) -> bool {
+    at_last(|| read_bytes(path)).is_ok_and(|now| fingerprint(path, now.as_deref()) == *was)
+}
+
 /// The file's permission bits, or `default` when it cannot be asked (or on Windows).
 pub fn mode_bits(path: Option<&Path>, default: u32) -> u32 {
     #[cfg(unix)]
@@ -118,7 +123,7 @@ fn temp_start(path: &Path) -> String {
     format!(".{name}.ws-tmp-")
 }
 
-/// The most that is read of a file to know it again.
+/// The most that is read of a file to know it again, where nobody has read it whole before.
 const COMPARED: u64 = 16 << 20;
 
 /// The sibling a write goes to first: made by this very call, under a name that nothing had, and held
@@ -191,8 +196,11 @@ pub(crate) fn read_ordinary(path: &Path, most: u64) -> io::Result<(Identity, Vec
     if !is_ordinary {
         return Err(io::Error::other("it is not an ordinary file"));
     }
+    #[cfg(test)]
+    cut_short::READ.set(cut_short::READ.get() + 1);
     let mut bytes = Vec::new();
-    (&file).take(most + 1).read_to_end(&mut bytes)?;
+    let more = most.saturating_add(1);
+    (&file).take(more).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > most {
         return Err(io::Error::other(format!("it has more than {most} bytes")));
     }
@@ -211,26 +219,43 @@ fn beside(path: &Path) -> &Path {
 }
 
 /// `atomic_write` for a file in a directory that something else copies whole, which would take what
-/// is left there for one of its own: by way of `by`, a directory of the same file system, and what
+/// is left there for one of its own: by way of `by`, a directory of the same file system (no rename leads
+/// from another one: that is an error, and never a reason to write beside the file), and what
 /// has to be kept after a failure is kept in `aside`, a private directory. A file that is not as it was
-/// `before` stays, and that is an error: a person may have saved something in it.
+/// `before`, or of which that cannot be told, stays, and that is an error: a person may have saved
+/// something in it.
 pub fn atomic_write_by(
     [by, aside]: [&Path; 2],
     path: &Path,
     data: &[u8],
     mode: Option<u32>,
-    before: Option<Seen>,
+    before: &Seen,
 ) -> io::Result<()> {
     std::fs::create_dir_all(beside(path))?;
-    // (No rename leads from one file system to another: then it is beside the file all the same.)
-    let system = |dir: &Path| Some(owned::identity(&dir.canonicalize().ok()?).ok()?.device);
-    let is_one = system(by) == system(beside(path));
-    let by = if is_one { by } else { beside(path) };
-    // (What cannot be read, then or now, is not called changed.)
-    let mut still = || before.is_none() || seen(path).map_or(true, |now| Some(now) == before);
+    let mut still = || is_still(path, before);
     let is_done = replace([by, aside], path, data, mode, true, &mut still)?;
-    let why = || io::Error::other("it was changed while this was written");
-    is_done.then_some(()).ok_or_else(why)
+    is_done.then_some(()).ok_or_else(|| io::Error::other(SAVED))
+}
+
+/// Remove the file at `path`, if it is still what was seen there `before`: otherwise it stays, and that is an
+/// error. One that has gone is none. (It can still be saved between the look and the removal.)
+pub fn remove_seen(path: &Path, before: &Seen) -> io::Result<()> {
+    if is_gone(path) {
+        return Ok(());
+    }
+    if !is_still(path, before) {
+        return Err(io::Error::other(SAVED));
+    }
+    std::fs::remove_file(path)
+}
+
+/// Why a file stays that was to be replaced or removed.
+pub const SAVED: &str = "it was changed meanwhile, or whether it was cannot be told";
+
+/// Whether at `path` is still just what was seen there `before`. What cannot be read or compared is no yes.
+pub fn is_still(path: &Path, before: &Seen) -> bool {
+    let most = before.as_ref().map_or(0, |(_, bytes)| bytes.len() as u64);
+    seen_at_last(path, most).is_ok_and(|now| now == *before)
 }
 
 /// `atomic_write` into a directory that must already be there: a file whose directory has
@@ -273,7 +298,9 @@ pub(crate) fn replace(
     was_there: bool,
     still: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
-    let (was, before) = (owned::identity(path).ok(), seen(path));
+    let is_long = path.symlink_metadata().map_or(0, |is| is.len());
+    let most = COMPARED.max(is_long).max(data.len() as u64);
+    let (was, before) = (owned::identity(path).ok(), seen(path, most));
     let temp = write_temp(by, path, data, mode)?;
     let ended = if still() {
         rename_over(&temp, path, was, still)
@@ -283,7 +310,7 @@ pub(crate) fn replace(
         discard(&temp);
         return Ok(false);
     };
-    let now = seen(path);
+    let now = seen(path, most);
     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
     let error = match ended {
         // (Also where a failure was reported: a network can lose the answer.)
@@ -365,7 +392,7 @@ pub(crate) fn left_beside(path: &Path) -> Result<Vec<PathBuf>, String> {
     let paths = entries.iter().map(std::fs::DirEntry::path);
     let mut left: Vec<PathBuf> = paths.filter(is_one).collect();
     // (The newest first: not all may be looked at.)
-    left.sort_by_key(|path| {
+    left.sort_by_cached_key(|path| {
         std::cmp::Reverse(path.symlink_metadata().and_then(|m| m.modified()).ok())
     });
     Ok(left)
@@ -378,7 +405,7 @@ fn is_temp_end(end: &str) -> bool {
     id.parse::<u32>().is_ok() && random.len() == 16 && random.bytes().all(is_hex)
 }
 
-/// How many of the files that were to replace one are looked at.
+/// How many of the files that were to replace one are looked at, to name them and to put one back.
 const LOOKED_AT: usize = 32;
 
 /// What a person has to know of a file that is not there, if one that was to replace it may lie
@@ -429,7 +456,8 @@ pub(crate) fn interrupted(
 
 /// Put one of the files that `interrupted` says are whole where `path` is not, as a person asked for it by
 /// its `digest`: a copy of just those bytes, never over something, and not tried twice. What it is copied
-/// from stays. `false`: none is so.
+/// from stays. `false`: none is so. It is put back only where those bytes were read again at that place:
+/// everything else is said, and what is there then is not touched.
 pub(crate) fn put_back(
     path: &Path,
     most: u64,
@@ -438,7 +466,9 @@ pub(crate) fn put_back(
 ) -> Result<bool, String> {
     let bytes = |file: &PathBuf| Some(read_ordinary(file, most).ok()?.1);
     let is_it = |bytes: &Vec<u8>| self::digest(bytes) == digest && whole(bytes).is_ok();
-    let Some(data) = left_beside(path)?.iter().filter_map(bytes).find(is_it) else {
+    let left = left_beside(path)?;
+    let mut newest = left.iter().take(LOOKED_AT).filter_map(bytes);
+    let Some(data) = newest.find(is_it) else {
         return Ok(false);
     };
     let why = |error: io::Error| format!("{}: {error}", path.display());
@@ -446,27 +476,32 @@ pub(crate) fn put_back(
     let ended = rename_once(&temp, path, false);
     #[cfg(test)]
     cut_short::reached("installed");
-    let now = seen(path);
+    let now = seen_at_last(path, COMPARED);
     // (On Linux it has two names now. No `ws` writes to one like its first, should that stay.)
     discard(&temp);
-    match ended {
-        _ if temp.is_in_place(&now, &data) => Ok(true),
-        Ok(()) if now.is_err() => Ok(true),
-        Ok(()) => Err(why(io::Error::other(format!(
-            "{CHANGED}. Look at it before ws is used"
-        )))),
-        Err(error) => Err(why(error)),
-    }
+    let what = match (ended, now) {
+        (_, now) if temp.is_in_place(&now, &data) => return Ok(true),
+        // (Some file systems have another number for it under its second name.)
+        (Ok(()), Ok(Some((_, now)))) if now == data => return Ok(true),
+        (Err(error), Ok(_)) => return Err(why(error)),
+        (Err(error), Err(_)) => format!("whether it has its place cannot be told ({error})"),
+        (Ok(()), Ok(_)) => "another program changed it right after it had its place".to_string(),
+        (Ok(()), Err(error)) => format!("it has its place, but it cannot be read again ({error})"),
+    };
+    Err(format!(
+        "{}: {what}. Look at it before ws is used: what it was copied from is still there",
+        path.display()
+    ))
 }
 
-/// What is at a path, to know it again: nothing, or an ordinary file.
+/// What is at a path, to know it again: nothing, or an ordinary file (of no more than `most` bytes).
 pub type Seen = Option<(Identity, Vec<u8>)>;
 
 /// Another process of this account put something else there, or wrote to it, in that moment.
 const CHANGED: &str = "another program changed it while it was replaced";
 
-pub fn seen(path: &Path) -> io::Result<Seen> {
-    match read_ordinary(path, COMPARED) {
+pub fn seen(path: &Path, most: u64) -> io::Result<Seen> {
+    match read_ordinary(path, most) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         found => {
             #[cfg(test)]
@@ -476,6 +511,22 @@ pub fn seen(path: &Path) -> io::Result<Seen> {
             found.map(Some)
         }
     }
+}
+
+/// What `ask` says of a file, and asked again where that is only held for now (`is_held`).
+pub fn at_last<T>(ask: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let started = std::time::Instant::now();
+    loop {
+        match ask() {
+            Err(error) if is_held(&error, started) => std::thread::sleep(A_MOMENT),
+            now => return now,
+        }
+    }
+}
+
+/// `seen`, asked so.
+pub fn seen_at_last(path: &Path, most: u64) -> io::Result<Seen> {
+    at_last(|| seen(path, most))
 }
 
 fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
@@ -526,9 +577,19 @@ fn fill(mut file: &std::fs::File, data: &[u8], mode: Option<u32>) -> io::Result<
     file.sync_all()
 }
 
-/// Rename, replacing what is there. On Windows another program can hold one of the two files for a
-/// moment (endpoint protection opens what was written), which fails the rename with "access denied" or
-/// "sharing violation": those two, and only those, are retried for at most a second. It is tried again
+/// On Windows another program can hold a file for a moment (endpoint protection opens what was written),
+/// which fails what is done to it with "access denied" or "sharing violation": those two, and only those,
+/// are tried again, each thing that is done for at most a second from its first try. (A replacement of a dotfile
+/// looks, renames and looks once more: about three seconds at worst.)
+fn is_held(error: &io::Error, since: std::time::Instant) -> bool {
+    let is_one = cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32));
+    is_one && since.elapsed() < std::time::Duration::from_secs(1)
+}
+
+/// How long is waited before it is tried again, at first.
+const A_MOMENT: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Rename, replacing what is there; where one of the two files is held (`is_held`), again. It is tried again
 /// only where nothing is there now, or the file that was there before (`was`) and `still` says yes: another
 /// one that came meanwhile stays, and so does what `still` looks at.
 fn rename_over(
@@ -538,11 +599,10 @@ fn rename_over(
     still: &mut dyn FnMut() -> bool,
 ) -> io::Result<()> {
     let started = std::time::Instant::now();
-    let mut wait = std::time::Duration::from_millis(10);
+    let mut wait = A_MOMENT;
     let mut ended = rename_once(temp, to, true);
     while let Err(error) = &ended {
-        let is_held = cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32));
-        if !is_held || started.elapsed() >= std::time::Duration::from_secs(1) {
+        if !is_held(error, started) {
             break;
         }
         #[cfg(test)]
@@ -608,9 +668,27 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
 fn whole_path(path: &Path) -> io::Result<PathBuf> {
     let path = std::path::absolute(path)?;
     // (Some drivers of virtual disks cannot say it: then as it is.)
-    let dir = beside(&path);
-    let dir = dir.canonicalize().unwrap_or(dir.to_path_buf());
+    let dir = resolved(beside(&path)).unwrap_or(beside(&path).to_path_buf());
     Ok(dir.join(path.file_name().unwrap_or_default()))
+}
+
+/// `path` with every link followed, also where it, or a part of it, is not there yet (a link to nowhere counts as
+/// such a part). Where something that is there does not say where it leads, that is an error.
+pub fn resolved(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if let Ok(real) = path.canonicalize() {
+        return Ok(real);
+    }
+    let root = path.ancestors().last().unwrap_or(&path);
+    let rest = path.strip_prefix(root).unwrap_or(&path).components();
+    rest.fold(root.canonicalize(), |at, part| match (at?, part) {
+        // (After what is not there `..` leads back, to what may be there.)
+        (at, std::path::Component::ParentDir) => Ok(at.parent().unwrap_or(&at).to_path_buf()),
+        (at, part) => match at.join(part).canonicalize() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(at.join(part)),
+            real => real,
+        },
+    })
 }
 
 /// Debug builds only (the tests' builds): `WS_DEBUG_REPLACE=<how>:<file name>` makes the
@@ -1239,7 +1317,9 @@ mod tests {
     fn a_dotfile_that_is_saved_meanwhile_stays() {
         let dir = scratch("saved");
         let (kept, to) = (dir.join("kept"), dir.join("dotfile"));
-        let write = |new: &[u8]| atomic_write_by([&dir, &kept], &to, new, None, seen(&to).ok());
+        let write = |new: &[u8]| {
+            atomic_write_by([&dir, &kept], &to, new, None, &seen(&to, u64::MAX).unwrap())
+        };
         write(b"first").unwrap();
         write(b"before").unwrap();
         for is_another in [false, true] {
@@ -1300,6 +1380,65 @@ mod tests {
         drop(held);
         std::fs::remove_file(&file).unwrap();
         is_read
+    }
+
+    /// Also of what is not there yet, and where `..` leads back from it.
+    #[test]
+    fn a_path_is_resolved_as_far_as_it_is_there() {
+        let dir = scratch("resolved").canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("real").join("in")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        // (One of the other kind does not say on Windows where it leads.)
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(dir.join("real"), dir.join("link")).unwrap();
+        let is = |path: &str| resolved(&dir.join(path)).unwrap();
+        assert_eq!(is("link/in"), dir.join("real/in"));
+        assert_eq!(is("link/new/one"), dir.join("real/new/one"));
+        assert_eq!(is("new/one/../two"), dir.join("new/two"));
+        assert_eq!(is("new/../link/in"), dir.join("real/in"));
+        assert_eq!(is("new/../link/later"), dir.join("real/later"));
+        #[cfg(unix)]
+        for path in ["/ws-is-not-there/../../one", "/../one"] {
+            let real = resolved(Path::new(path)).unwrap();
+            assert_eq!(real, Path::new("/one"), "{path}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Something is there and does not say where it leads: that is not guessed, neither for it nor for what may be
+    /// below it.
+    #[test]
+    fn where_nobody_can_say_what_a_path_is_that_is_an_error() {
+        let dir = scratch("unclear").canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("closed").join("in")).unwrap();
+        #[cfg(unix)]
+        let _open = {
+            use std::os::unix::fs::PermissionsExt;
+            struct Open(PathBuf);
+            impl Drop for Open {
+                fn drop(&mut self) {
+                    let mode = std::fs::Permissions::from_mode(0o700);
+                    std::fs::set_permissions(&self.0, mode).unwrap();
+                }
+            }
+            let mode = std::fs::Permissions::from_mode(0o000);
+            std::fs::set_permissions(dir.join("closed"), mode).unwrap();
+            Open(dir.join("closed"))
+        };
+        #[cfg(unix)]
+        let unclear = ["closed/in", "closed/new", "closed/new/one"];
+        // (A link for a file that leads to a directory.)
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(dir.join("closed"), dir.join("link")).unwrap();
+        #[cfg(windows)]
+        let unclear = ["link", "link/new", "link/new/one"];
+        for path in unclear {
+            let is = resolved(&dir.join(path));
+            println!("{path}: {is:?}");
+            assert!(is.is_err(), "{path}: {is:?}");
+        }
+        assert_eq!(resolved(&dir.join("new/one")).unwrap(), dir.join("new/one"));
     }
 
     /// One is put back, and only where just those bytes were read again at its place that is a success.
@@ -1459,7 +1598,7 @@ mod tests {
                 b"before".to_vec()
             };
             std::fs::write(&to, &backed_up).unwrap();
-            let before = seen(&to).ok();
+            let before = seen(&to, u64::MAX).unwrap();
             let (at, holds) = (to.clone(), held.clone());
             cut_short::meanwhile(move || match what {
                 "closed" => {
@@ -1475,7 +1614,7 @@ mod tests {
                 "large before" => std::fs::write(&at, [&large()[..], b"saved"].concat()).unwrap(),
                 _ => {}
             });
-            let ended = atomic_write_by([&dir, &kept], &to, b"after", None, before);
+            let ended = atomic_write_by([&dir, &kept], &to, b"after", None, &before);
             let is_link = to.is_symlink();
             let there = read_after_all(&to, &held).unwrap();
             let is_saved = there.ends_with(b"saved");
@@ -1519,7 +1658,7 @@ mod tests {
         let (to, kept, held) = (dir.join("dotfile"), dir.join("kept"), Held::default());
         for is_saved in [true, false] {
             std::fs::write(&to, b"before").unwrap();
-            let before = seen(&to).ok();
+            let before = seen(&to, u64::MAX).unwrap();
             let open = |to: &Path, share: u32| {
                 let mut options = std::fs::OpenOptions::new();
                 options.read(true).share_mode(share).open(to).unwrap()
@@ -1536,7 +1675,7 @@ mod tests {
             });
             let holds = held.clone();
             cut_short::at("unread", move || drop(holds.borrow_mut().take()));
-            let ended = atomic_write_by([&dir, &kept], &to, b"after", None, before);
+            let ended = atomic_write_by([&dir, &kept], &to, b"after", None, &before);
             held.borrow_mut().take();
             let there = std::fs::read(&to).unwrap();
             println!(

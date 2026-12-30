@@ -323,28 +323,24 @@ impl Session<'_> {
                 )
             );
         };
-        let still_there = || {
-            model::status().ok().is_some_and(|doc| {
-                doc.get("edits")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .any(|now| {
-                        ["path", "edit", "origin"]
-                            .iter()
-                            .all(|field| now.get(field) == edit.get(field))
-                            && now.get("state").and_then(Value::as_str) != Some("applied")
-                    })
-            })
+        let is_listed = || -> Result<(), String> {
+            let now = reconcile::placed(&self.store, self.home)?;
+            let is_it = |now: &Value| {
+                let mut fields = ["path", "edit", "origin"].iter();
+                fields.all(|field| now.get(field) == edit.get(field))
+            };
+            if now.edits.iter().any(is_it) {
+                return Ok(());
+            }
+            Err(format!(
+                "mise no longer lists that edit for {path} as it was shown. Look at it again."
+            ))
         };
         if store::refuses("nothing was changed") {
             return;
         }
-        if !still_there() {
-            refuse(&format!(
-                "mise no longer lists that edit for {path} as it was shown. Look at it again."
-            ));
-            return;
+        if let Err(why) = is_listed() {
+            return refuse(&why);
         }
         let file = model::expand(path, self.home);
         let repo = match crate::core::paths::repo() {
@@ -381,14 +377,18 @@ impl Session<'_> {
         if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
             let _ = std::process::Command::new(program).status();
         }
+        // (The file last: both of these can take a while.)
+        let listed = is_listed();
+        let is_open = !store::refuses("nothing was changed");
         let now = crate::core::fs::read_bytes(&file);
         let unchanged = now
             .as_ref()
             .is_ok_and(|now| crate::core::fs::fingerprint(&file, now.as_deref()) == seen);
-        if !unchanged || !still_there() || store::refuses("nothing was changed") {
+        if listed.is_err() || !is_open || !unchanged {
             refuse(&format!(
                 "{path}, the edit mise lists for it, or the baseline index changed while the backup was \
-                 being written, so mise was not run. Look at it again."
+                 being written, so mise was not run. Look at it again. {}",
+                listed.err().unwrap_or_default()
             ));
             reconcile::report_backup(&set);
             return;
@@ -485,7 +485,7 @@ impl Session<'_> {
         }
         let mut p = reconcile::plan(item, action, home);
         if p.ok && p.conflicts > 0 {
-            match reconcile::resolve_conflicts(&p, self.editor.as_deref(), home) {
+            match reconcile::resolve_conflicts(&p, &self.store, self.editor.as_deref(), home) {
                 Some(resolved) => p = resolved,
                 None => {
                     println!("merge aborted: nothing written");

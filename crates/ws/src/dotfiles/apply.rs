@@ -21,10 +21,11 @@
 //! the whole check runs a third time, after the copies are written: every managed file, so
 //! one that was safe and became at risk meanwhile stops the apply too.
 //!
-//! What remains: from that third check until mise writes each file, nothing looks again.
-//! That is the time mise takes to start, run its pre-dotfiles hook (silent, having been told
-//! a backup exists) and reach the file. A file saved in that window is overwritten, with its
-//! earlier bytes in the backup if it was already at risk and no copy at all if it was not.
+//! What remains: right before mise is started every managed file is read once more, and from
+//! then until mise writes each one, nothing looks again. That is the time mise takes to
+//! start, run its pre-dotfiles hook (which looks again, unless it was told that a backup
+//! exists) and reach the file. A file saved in that window is overwritten, with its earlier
+//! bytes in the backup if it was already at risk and no copy at all if it was not.
 //! Closing it would take a lock every editor honoured; nothing here pretends to.
 //!
 //! Where mise can show no diff for a template (a live file that is not valid UTF-8, a patch
@@ -55,9 +56,9 @@ use serde_json::Value;
 
 use super::backup::{BackupSet, LOCAL_EDIT};
 use super::diffs::{self, Paint};
-use super::model::{self, Item, Load};
+use super::model::{self, Item};
 use super::store::{self, Store};
-use crate::core::{paths, process, term};
+use crate::core::{fs, paths, process, term};
 
 const RAW: &str = "mise -C ~ bootstrap --only dotfiles --yes";
 
@@ -122,14 +123,12 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
         return ExitCode::FAILURE;
     }
     // Not while the baseline index is interrupted, whatever is set: asked before anything else is,
-    // and again right before mise is started.
-    let is_refused = || store::refuses("nothing applied");
-    if is_refused() {
+    // and again right before mise is started (`last_look`).
+    if store::refuses("nothing applied") {
         return ExitCode::FAILURE;
     }
     // Whatever goes wrong while deciding, a panic included, nothing is applied.
     match std::panic::catch_unwind(|| decide(refusal)) {
-        Ok(Decision::Apply { .. }) if is_refused() => ExitCode::FAILURE,
         Ok(Decision::Apply { backed_up }) => bootstrap(args, backed_up),
         Ok(Decision::Stop) => ExitCode::FAILURE,
         Err(_) => {
@@ -266,9 +265,13 @@ struct Found {
     risky: Vec<(Item, &'static str)>,
     /// How many managed files were looked at.
     checked: usize,
+    /// Every one of them, here and in the repo, as it was read.
+    seen: Vec<(PathBuf, fs::Fingerprint)>,
     /// mise named no config root though it listed files: that one check could not run.
     no_root: bool,
     store_root: PathBuf,
+    /// Why no copy may be kept there, when that is so.
+    exposed: Option<String>,
     /// For each file at risk whose replacement mise could not show (by live path): a digest
     /// of what could be seen of it, which is what mise said and the template file's bytes.
     unseen: BTreeMap<String, String>,
@@ -307,7 +310,7 @@ fn decide(refusal: Option<String>) -> Decision {
             found.checked
         ));
         // The pre-dotfiles hook looks again as mise applies, and backs up what it finds.
-        return Decision::Apply { backed_up: false };
+        return last_look(false, &found.seen);
     }
     if !confirm(&found.risky, &home) {
         return Decision::Stop;
@@ -326,7 +329,11 @@ fn decide(refusal: Option<String>) -> Decision {
             return Decision::Stop;
         }
     };
-    match back_up(&fresh.risky, &fresh.store_root, &home) {
+    let is_kept = match &fresh.exposed {
+        Some(why) => Err(format!("couldn't back up anything: {why}.")),
+        None => back_up(&fresh.risky, &fresh.store_root, &home),
+    };
+    match is_kept {
         Ok((count, dir)) => {
             // Writing the copies took time. A file saved again meanwhile is not the file that
             // was copied: look once more before mise is told a backup exists.
@@ -337,28 +344,31 @@ fn decide(refusal: Option<String>) -> Decision {
             // The whole check, a third time: not only the files just copied. A managed file
             // that was safe and is now at risk has no copy, and the hook is about to be told
             // not to take one.
-            if let Err(problem) = still_as_shown(
+            let last = match still_as_shown(
                 &fresh,
                 &home,
                 "while the backup was being written",
                 "after the backup",
             ) {
-                err(&format!(
-                    "wsa: nothing applied: {problem} (What was backed up before that is in {dir}.)"
-                ));
-                return Decision::Stop;
-            }
+                Ok(last) => last,
+                Err(problem) => {
+                    err(&format!(
+                        "wsa: nothing applied: {problem} (What was backed up before that is in {dir}.)"
+                    ));
+                    return Decision::Stop;
+                }
+            };
             out(&format!(
                 "wsa: backed up {count} file(s) first: {dir}  (ws reconcile --backups)"
             ));
-            Decision::Apply { backed_up: true }
+            last_look(true, &last.seen)
         }
         Err(problem) if no_backup => {
             warn(&format!(
                 "wsa: {problem} WS_NO_BACKUP=1 is set, so the apply goes ahead without that backup: what it \
                  overwrites may not be recoverable."
             ));
-            Decision::Apply { backed_up: false }
+            last_look(false, &fresh.seen)
         }
         Err(problem) => {
             err(&format!(
@@ -370,13 +380,31 @@ fn decide(refusal: Option<String>) -> Decision {
     }
 }
 
+/// Right before mise is started: nothing is applied while the baseline index is interrupted, or if a file
+/// is not as it was `seen` (none is given where the check could not run). Since the check read them it had
+/// templates rendered, and what a person saved then may be in no copy.
+fn last_look(backed_up: bool, seen: &[(PathBuf, fs::Fingerprint)]) -> Decision {
+    if store::refuses("nothing applied") {
+        return Decision::Stop;
+    }
+    if let Some((path, _)) = seen.iter().find(|it| !fs::is_as_seen(it)) {
+        let path = path.display();
+        err(&format!(
+            "wsa: nothing applied: {path}: {}. Run it again.",
+            fs::SAVED
+        ));
+        return Decision::Stop;
+    }
+    Decision::Apply { backed_up }
+}
+
 fn couldnt_run(why: &str, no_backup: bool) -> Decision {
     if no_backup {
         warn(&format!(
             "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so applying without it: a \
              local edit the apply overwrites may not be recoverable."
         ));
-        return Decision::Apply { backed_up: false };
+        return last_look(false, &[]);
     }
     err(&format!(
         "wsa: nothing applied: the local-edit check couldn't run ({why}). Without it, a local edit the apply \
@@ -396,30 +424,23 @@ fn check(home: &Path) -> Result<Found, Problem> {
     if env_is_1("WS_DEBUG_PANIC_IN_CHECK") {
         panic!("WS_DEBUG_PANIC_IN_CHECK");
     }
-    let doc = model::status().map_err(Problem::CouldntRun)?;
-    let root = config_root(&doc);
-    if let Some(root) = root
+    // (First, as it can wait for another `ws`: what is saved after mise called a template applied counts as
+    // deployed.)
+    let store = Store::open_default();
+    let store = store.map_err(|error| Problem::CouldntRun(format!("{error:#}")))?;
+    let mut model = model::look(&store, home);
+    if let Some(root) = &model.root
         && !same_path(Path::new(root), home)
     {
-        return Err(Problem::WrongRoot(root.to_string()));
+        return Err(Problem::WrongRoot(root.clone()));
     }
-    let no_root = root.is_none()
-        && doc
-            .get("files")
-            .and_then(Value::as_array)
-            .is_some_and(|files| !files.is_empty());
-    let store = Store::open_default().map_err(|error| Problem::CouldntRun(format!("{error:#}")))?;
-    let mut model = model::load(
-        &store,
-        Load {
-            status: Some(doc),
-            home,
-        },
-    );
+    let no_root = model.root.is_none() && !(model.entries.is_empty() && model.others.is_empty());
     if let Some(error) = model.errors.first() {
         return Err(Problem::CouldntRun(error.clone()));
     }
     let checked = model.items.len();
+    let seen = model.items.iter().flat_map(|it| it.seen.clone());
+    let seen = seen.collect();
     let mut risky = Vec::new();
     let mut unseen = BTreeMap::new();
     for mut item in std::mem::take(&mut model.items) {
@@ -439,7 +460,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
                 // Not known: it stays at risk, and is shown without a diff. What can be
                 // seen of the replacement is kept, so a change in that is still a change.
                 Err(unknown) => {
-                    let template = crate::core::fs::read_bytes(&item.source)
+                    let template = fs::read_bytes(&item.source)
                         .ok()
                         .flatten()
                         .unwrap_or_default();
@@ -456,14 +477,17 @@ fn check(home: &Path) -> Result<Found, Problem> {
     Ok(Found {
         risky,
         checked,
+        seen,
         no_root,
         store_root: store.root().to_path_buf(),
+        // (Asked last: to render takes a while, and the copies come next.)
+        exposed: super::reconcile::exposed(&store, &model),
         unseen,
     })
 }
 
 /// The config root mise resolved, from the first file's origin.
-fn config_root(doc: &Value) -> Option<&str> {
+pub(crate) fn config_root(doc: &Value) -> Option<&str> {
     doc.get("files")?
         .as_array()?
         .first()?
@@ -556,6 +580,9 @@ fn still_as_shown(
             ));
         }
     };
+    if let (None, Some(why)) = (&before.exposed, &fresh.exposed) {
+        return Err(format!("{why}."));
+    }
     let (before, after) = (shown(before), shown(&fresh));
     if before == after {
         return Ok(fresh); // back up the bytes just checked

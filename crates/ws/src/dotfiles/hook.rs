@@ -26,7 +26,8 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use super::backup::{LOCAL_EDIT, NO_BASELINE};
-use super::model::{self, Load};
+use super::model;
+use super::reconcile;
 use super::store::{self, Store};
 use crate::core::{paths, term};
 use crate::workspace::registry;
@@ -103,7 +104,7 @@ fn put_back(digest: &str) -> u8 {
         Ok(true) => out("ws: it is put back. Delete what was to replace it when all is well again"),
         Ok(false) => err(
             "ws: nothing was put back: no file that was to replace one, and can be read whole, has that \
-             digest",
+             digest (only the newest are looked at: those that are named)",
         ),
         Err(why) => err(&format!("ws: it was not put back as asked: {why}")),
     }
@@ -150,14 +151,9 @@ fn record(refusal: Option<String>) -> u8 {
     let outcome = (|| -> anyhow::Result<()> {
         let mut store = Store::open_default()?;
         let home = paths::home()?;
-        let model = model::load(
-            &store,
-            Load {
-                status: None,
-                home: &home,
-            },
-        );
-        if let Some(error) = model.errors.first() {
+        let model = model::look(&store, &home);
+        let error = model.errors.first().cloned();
+        if let Some(error) = error.or_else(|| reconcile::exposed(&store, &model)) {
             err(&format!("ws baseline: not recorded ({error})"));
             return Ok(());
         }
@@ -233,8 +229,8 @@ fn snapshot(refusal: Option<String>) -> u8 {
                 Some(files) => {
                     term::fail(&format!(
                         "PRE-APPLY BACKUP FAILED: couldn't copy {files}. The apply is stopped, so they aren't \
-                         overwritten without a backup. Keep them with ws reconcile (record or merge), or fix \
-                         what stopped the backup, then run it again; to overwrite them without one, set \
+                         overwritten without a backup. Fix what stopped the backup, or keep them with ws \
+                         reconcile (record or merge), then run it again; to overwrite them without one, set \
                          WS_BACKED_UP=1 for that run."
                     ));
                     STOP_APPLY
@@ -266,33 +262,34 @@ fn check() -> Result<Checked, String> {
     let home = paths::home().map_err(say)?;
     // Templates are not rendered here: that is a call to mise for each, inside mise's own
     // bootstrap. A template that differs is treated as at risk unless the baseline holds it.
-    let model = model::load(
-        &store,
-        Load {
-            status: None,
-            home: &home,
-        },
-    );
+    let model = model::look(&store, &home);
     if let Some(error) = model.errors.first() {
         return Err(error.clone());
     }
+    let at_risk = model.items.iter().filter(|it| model::at_risk(it).is_some());
+    let at_risk: Vec<String> = at_risk.map(|it| model::tilde(&it.live, &home)).collect();
+    let mut found = Checked {
+        checked: model.items.len(),
+        saved: None,
+        failed: None,
+    };
+    if let Some(why) = reconcile::exposed(&store, &model).filter(|_| !at_risk.is_empty()) {
+        found.failed = Some(format!("{} ({why})", at_risk.join(", ")));
+        return Ok(found);
+    }
     let (set, failed) = model::snapshot(&model, store.root()).map_err(say)?;
-    let saved = set
+    found.saved = set
         .dir()
         .filter(|_| !set.saved.is_empty())
         .map(|dir| (snapshot_words(&set.counts()), dir.display().to_string()));
-    let failed = (!failed.is_empty()).then(|| {
+    found.failed = (!failed.is_empty()).then(|| {
         let files: Vec<String> = failed
             .iter()
             .map(|(path, why)| format!("{} ({why})", model::tilde(path, &home)))
             .collect();
         files.join("; ")
     });
-    Ok(Checked {
-        checked: model.items.len(),
-        saved,
-        failed,
-    })
+    Ok(found)
 }
 
 /// What a pre-apply snapshot kept, without calling a file a local edit when there was no
