@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index nor_in_another_repository_or_under_another_spelling
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1261,7 +1261,7 @@
+     };
+     let (own, repo) = (real(store.root()), paths::repo().ok());
+     let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
+-    let mut around = managed.chain(&model.others).chain(&repo);
++    let mut around = managed.chain(model.others.iter().take(0)).chain(&repo);
+     let dir = around.find(|dir| own.starts_with(real(dir)))?;
+     Some(format!(
+         "ws would keep copies of private files in {}, which mise manages or git has. Have its state directory \

@@ -944,7 +944,6 @@ fn a_state_directory_in_what_mise_copies_is_not_used() {
             for (args, more, code, words) in [
                 (&["baseline", "snapshot"][..], None, 3, "couldn't run"),
                 (&["baseline", "record"], None, 0, "not recorded"),
-                (&["apply"], None, 1, "nothing applied"),
                 (
                     &["reconcile", "--record", "~/.rc", "--yes"],
                     None,
@@ -982,6 +981,7 @@ fn a_state_directory_in_what_mise_copies_is_not_used() {
             }
             let listed = place.ws(&["reconcile", "--list"], &set);
             assert!(listed.ok() && listed.out.contains(".rc"), "{listed:?}");
+            assert!(listed.err.contains("nothing is recorded"), "{listed:?}");
             let ended = place.session("!key:alt-a:~/.rc", "y\n\n", &set);
             assert!(!ended.ok() && !place.was_started("fzf"), "{ended:?}");
             if place.everything() != before {
@@ -991,6 +991,259 @@ fn a_state_directory_in_what_mise_copies_is_not_used() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The same where nothing says so but the entry itself: its source is in another repository, it is a link that
+/// leads to one (there, or not made yet), or the place is written in another way than the entry, of which
+/// nothing is there yet.
+#[test]
+fn nor_in_another_repository_or_under_another_spelling() {
+    let mut wrong = Vec::new();
+    for (what, target, mode, source, state) in [
+        ("source", "~/other", "copy", "elsewhere/d", "elsewhere/d/s"),
+        (
+            "link",
+            "~/linked",
+            "symlink",
+            "elsewhere/l",
+            "home/linked/s",
+        ),
+        (
+            "link first",
+            "~/linked",
+            "symlink",
+            "elsewhere/l",
+            "home/linked/s",
+        ),
+        (
+            "track",
+            "~/tracked",
+            "track",
+            "elsewhere/t",
+            "home/tracked/s",
+        ),
+        #[cfg(unix)]
+        (
+            "back",
+            "~/d",
+            "copy",
+            "home/.config/mise/dotfiles/d",
+            "home/new/../.config/mise/s",
+        ),
+        #[cfg(windows)]
+        (
+            "case",
+            "~/Later",
+            "copy",
+            "home/.config/mise/dotfiles/later",
+            "home/LATER/s",
+        ),
+    ] {
+        let place = edited(&format!("another-{}", what.replace(' ', "-")));
+        let world = &place.world;
+        world.write(&format!("{source}/a"), "a\n");
+        if what == "link" {
+            left::link_to_directory(&world.home().join("linked"), &world.root.join(source));
+        }
+        let said = std::fs::read(world.root.join("fake/status.json")).unwrap();
+        let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+        let (source, config) = (
+            world.root.join(source),
+            world.checkout().join("config.toml"),
+        );
+        said["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "target": target, "source": source, "mode": mode, "state": "applied",
+                "origin": {"config": config, "config_root": world.home(), "source": source},
+            }));
+        world.write("fake/status.json", &said.to_string());
+        let before = all_of(&world.root);
+        let state = format!("{}/{state}", world.root.display());
+        let set = [("WS_STATE_DIR", state.as_str())];
+        for (args, code) in [
+            (&["baseline", "snapshot"][..], 3),
+            (&["baseline", "record"], 0),
+            (&["reconcile", "--record", "~/.rc", "--yes"], 1),
+        ] {
+            let ended = place.ws(args, &set);
+            let is_said = ended.err.contains("would keep copies of private files");
+            if ended.code != Some(code) || !is_said {
+                println!("{what}: {args:?}: {ended:?}");
+                wrong.push(format!("{what}: {}", args.join(" ")));
+            }
+        }
+        let mut after = all_of(&world.root);
+        after.retain(|path, _| {
+            before.contains_key(path) || !path.starts_with(world.root.join("fake"))
+        });
+        let is_made = |path: &&PathBuf| !before.contains_key(*path);
+        let made: Vec<&PathBuf> = after.keys().filter(is_made).collect();
+        if !made.is_empty() {
+            println!("{what}: made: {made:?}");
+            wrong.push(format!("{what}: made"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Where no copy may be kept, `ws apply` still shows what would be lost and asks, also with `WS_NO_BACKUP`, which
+/// is no answer; without it nothing is applied then. And an apply that overwrites nothing of a person's goes on, as
+/// does the hook before it.
+#[test]
+fn what_an_apply_overwrites_is_asked_about_where_no_copy_may_be_kept() {
+    let place = edited("exposed-apply");
+    let state = place.world.checkout().join("state");
+    let state = ("WS_STATE_DIR", state.to_str().unwrap());
+    let answered = |more: &[(&str, &str)], answer: &str| {
+        let mut command = place.command(&["apply"], more);
+        command.env_remove("WS_NONINTERACTIVE");
+        command.env("WS_DEBUG_TTY", "1");
+        left::start(command, answer).finish()
+    };
+    let before = place.everything();
+    let no_backup = [state, ("WS_NO_BACKUP", "1")];
+    for (more, answer, is_applied, words) in [
+        (&[state][..], "n\n", false, ""),
+        (
+            &[state],
+            "y\n",
+            false,
+            "couldn't back up anything: ws would keep copies",
+        ),
+        (&no_backup, "n\n", false, ""),
+        (&no_backup, "", false, ""),
+        (&no_backup, "y\n", true, "goes ahead without that backup"),
+    ] {
+        let ended = answered(more, answer);
+        println!("{} {answer:?}: {ended:?}", more.len());
+        assert!(ended.out.contains("~/.rc") && ended.out.contains("[y/N]"));
+        assert!(ended.err.contains(words));
+        assert_eq!(ended.ok(), is_applied);
+        assert_eq!(!place.changes_by_mise().is_empty(), is_applied);
+        assert_eq!(place.everything(), before);
+    }
+    let alone = place.ws(&["apply"], &no_backup);
+    assert!(
+        !alone.ok() && alone.err.contains("non-interactively"),
+        "{alone:?}"
+    );
+
+    let place = agreed("exposed-agreed");
+    let state = place.world.checkout().join("state");
+    let state = [("WS_STATE_DIR", state.to_str().unwrap())];
+    // (Nothing is recorded there: what differs from the repo would have to be backed up. Nothing does.)
+    let before = place.everything();
+    for args in [&["baseline", "snapshot"][..], &["apply"]] {
+        let ended = place.ws(args, &state);
+        assert!(ended.ok() && ended.err.is_empty(), "{args:?}: {ended:?}");
+    }
+    assert_eq!(place.changes_by_mise().len(), 1);
+    assert_eq!(place.everything(), before);
+}
+
+/// Right before `ws` has mise replace a file it looks at it once more: the question before that, whether anything
+/// may be changed at all, can take a while (another `ws` has the index), in which a person saves it.
+#[test]
+fn what_is_saved_right_before_mise_is_started_stays() {
+    let place = edited("before-mise");
+    place.world.write("fake/meanwhile.between", INTERRUPT);
+    place.world.write("fake/meanwhile.between-at", "\t1\n");
+    let run = format!("bin/meanwhile{}", std::env::consts::EXE_SUFFIX);
+    let run = place.world.root.join(run);
+    place.world.write("fake/meanwhile.hold", "20");
+    let args = ["reconcile", "--apply", "~/.rc", "--yes"];
+    let command = place.command(
+        &args,
+        &[("WS_DEBUG_RUN_AFTER_BACKUP", run.to_str().unwrap())],
+    );
+    let running = left::start(command, "");
+    let started = std::time::Instant::now();
+    while place.index().exists() && started.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let lock = held(&place);
+    place.world.write("work/stop", "");
+    // (By then it waits for the lock: the files have been looked at.)
+    std::thread::sleep(Duration::from_millis(700));
+    place.world.write("home/.rc", "saved\n");
+    std::fs::rename(
+        place.dotfiles().join(".baseline.json.ws-tmp-77"),
+        place.index(),
+    )
+    .unwrap();
+    drop(lock);
+    let ended = running.finish();
+    assert_eq!(place.asked("dot apply"), 0, "{ended:?}");
+    assert!(
+        !ended.ok() && ended.err.contains("changed meanwhile"),
+        "{ended:?}"
+    );
+    assert_eq!(
+        std::fs::read(place.world.home().join(".rc")).unwrap(),
+        b"saved\n"
+    );
+}
+
+/// What a person saves while mise finishes is not what mise deployed, and is not recorded as that: a record of
+/// it would let the next apply overwrite it unasked. (Where the render is not known, only the file itself
+/// could say what was deployed.)
+#[test]
+fn what_is_saved_while_mise_finishes_is_not_recorded() {
+    let place = edited("while-mise");
+    place
+        .world
+        .write("fake/diff.txt", "@@ -1,9 +1,9 @@\n no such line\n");
+    place.world.write("home/saved", "saved meanwhile\n");
+    place
+        .world
+        .write("fake/mise.between", "move-away\thome/saved\thome/.zshrc\n");
+    place.world.write("fake/mise.between-at", "dot apply\t1\n");
+    let ended = place.ws(&["reconcile", "--apply", "~/.zshrc", "--yes"], &[]);
+    assert!(ended.ok() && place.asked("dot apply") == 1, "{ended:?}");
+    let live = std::fs::read(place.world.home().join(".zshrc")).unwrap();
+    assert_eq!(live, b"saved meanwhile\n");
+    let index = std::fs::read_to_string(place.index()).unwrap();
+    assert!(!index.contains(&sha(&live)), "{index}");
+    let ended = place.ws(&["baseline", "snapshot"], &[]);
+    assert!(ended.ok() && ended.out.contains("backed up"), "{ended:?}");
+}
+
+/// The store's directory is a link that leads nowhere now (what it leads to may be away): that is said, not that
+/// there is no such file.
+#[test]
+fn a_store_that_is_away_is_not_one_without_that_file() {
+    let place = agreed("away");
+    let digest = sha(&std::fs::read(place.index()).unwrap());
+    let aside = place.world.root.join("aside");
+    std::fs::rename(place.dotfiles(), &aside).unwrap();
+    left::link_to_directory(&place.dotfiles(), &aside);
+    std::fs::rename(&aside, place.world.root.join("away")).unwrap();
+    let ended = place.ws(&["baseline", "put-back", &digest], &[]);
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    assert!(ended.err.contains("not put back as asked"), "{ended:?}");
+    assert!(
+        !ended.err.contains("no file that was to replace one"),
+        "{ended:?}"
+    );
+}
+
+/// Windows: an index that another program holds for a moment (endpoint protection reads what was written) is one
+/// that is there: a change waits for it.
+#[cfg(windows)]
+#[test]
+fn an_index_that_is_held_for_a_moment_is_waited_for() {
+    let place = edited("held-index");
+    let held = close_to_readers(&place.index());
+    let ended = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        place.ws(&["baseline", "snapshot"], &[])
+    });
+    assert!(ended.ok() && ended.out.contains("backed up"), "{ended:?}");
 }
 
 /// What a `ws` leaves that is killed while it writes, or right after it, before the file has its place: of a
@@ -2413,6 +2666,24 @@ fn a_large_dotfile_is_reconciled_as_before() {
             .any(|what| what.contains(&sha(large.as_bytes()))),
         "{backed_up:?}"
     );
+    // One that cannot be replaced is known to be as it was: nothing is kept of what was to replace it.
+    std::fs::write(&live, &large).unwrap();
+    let refused = [("WS_DEBUG_REPLACE", "refused:mise/dotfiles/d/a")];
+    let ended = place.ws(&["reconcile", "--record", "~/d/a", "--yes"], &refused);
+    assert!(
+        !ended.ok() && !ended.err.contains("cannot be told"),
+        "{ended:?}"
+    );
+    assert!(!ended.err.contains("kept:"), "{ended:?}");
+    assert!(!place.dotfiles().join("kept").exists());
+    std::fs::write(&source, &large).unwrap();
+    std::fs::write(&live, "one\n").unwrap();
+    let ended = place.ws(&["reconcile", "--record", "~/d/a", "--yes"], &refused);
+    assert!(
+        !ended.ok() && !ended.err.contains("cannot be told"),
+        "{ended:?}"
+    );
+    assert!(!place.dotfiles().join("kept").exists());
 }
 
 /// A directory that an editor worked in and that cannot be listed may hold more than is known: it stays.

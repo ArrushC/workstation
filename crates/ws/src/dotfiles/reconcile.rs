@@ -686,7 +686,7 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     if p.mise_apply.is_some() {
         to_keep.push(&item.live);
     }
-    for path in to_keep {
+    for &path in &to_keep {
         let checked = now.iter().find(|(seen, _)| seen == path);
         let data = match checked {
             Some((_, data)) => data.clone(),
@@ -725,15 +725,26 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         let _ = Command::new(program).status();
     }
     // (Read whole, however large it is: so was the copy.)
-    let seen = |w: &Write| fs::seen(&w.path, u64::MAX).map_err(|_| tilde(&w.path));
-    let before: Result<Vec<_>, _> = p.writes.iter().map(seen).collect();
-    let before = match stale(p, home).and(before) {
+    let seen = |path: &&Path| {
+        let why = |error| {
+            format!(
+                "{} cannot be compared with its copy ({error}).",
+                tilde(path)
+            )
+        };
+        fs::seen_at_last(path, u64::MAX).map_err(why)
+    };
+    let before: Result<Vec<_>, _> = to_keep.iter().map(seen).collect();
+    let still = stale(p, home).map_err(|moved| {
+        format!(
+            "{moved} changed while the backup was being written, so the plan no longer shows what would \
+             be written. Look at it again and choose afresh."
+        )
+    });
+    let before = match still.and(before) {
         Ok(before) => before,
-        Err(moved) => {
-            red_err(&format!(
-                "nothing written: {moved} changed while the backup was being written, so the plan no \
-                 longer shows what would be written. Look at it again and choose afresh."
-            ));
+        Err(why) => {
+            red_err(&format!("nothing written: {why}"));
             report_backup(&set);
             return false;
         }
@@ -742,13 +753,14 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     fs::cut_short::reached("to be changed");
     let kept = store.root().join("kept");
     let mut written: Vec<String> = Vec::new();
-    for (w, before) in p.writes.iter().zip(before) {
+    for (w, before) in p.writes.iter().zip(&before) {
         let done = match &w.data {
-            None => fs::remove_seen(&w.path, &before),
+            None => fs::remove_seen(&w.path, before),
             Some(data) => {
-                // (mise deploys every file of a directory that it deploys from, and none from the root.)
+                // (mise deploys every file of a directory that it deploys from, and none from the root. A live
+                // file's own directory it only writes to, unless a person has it record that directory whole.)
                 let by = w.path.parent().filter(|_| !w.repo_side).unwrap_or(&repo);
-                fs::atomic_write_by([by, &kept], &w.path, data, w.mode, &before)
+                fs::atomic_write_by([by, &kept], &w.path, data, w.mode, before)
             }
         };
         if let Err(error) = done {
@@ -768,6 +780,12 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         written.push(tilde(&w.path));
     }
     if let Some(target) = &p.mise_apply {
+        // (The last look that ws has: from here on it is mise that writes.)
+        if !before.last().is_some_and(|it| fs::is_still(&item.live, it)) {
+            red_err(&format!("stopped: {}: {}.", tilde(&item.live), fs::SAVED));
+            report_backup(&set);
+            return false;
+        }
         // ws backed the file up above; the pre-dotfiles hook needn't take a second copy.
         let ran = mise(&["dot", "apply", "--force", "--yes", "--", target]).and_then(|mut run| {
             run.env("WS_BACKED_UP", "1");
@@ -797,9 +815,6 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
                 report_backup(&set); // even when quiet: the way back is needed
                 return false;
             }
-        }
-        if p.baseline.is_none() {
-            p.baseline = fs::read_bytes(&item.live).ok().flatten();
         }
     }
     match &p.baseline {
@@ -1235,17 +1250,22 @@ fn die(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// Why nothing may be put in the store: it lies in a directory that mise copies whole, or in the checkout
-/// (as what entries link to does), links followed, or would once it is made. It has copies of private
-/// files, which would be deployed or recorded as dotfiles.
+/// Why nothing may be put in the store: it lies in a directory that is an entry of mise's, on either side, or in
+/// the checkout, links followed, or would once it is made. It has copies of private files, which would be deployed,
+/// recorded as dotfiles or committed.
 pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
-    let (own, repo) = (fs::resolved(store.root()), paths::repo().ok());
+    // (Windows takes no notice of case, and of what is not there yet nothing else says how it is written.)
+    let real = |dir: &Path| match fs::resolved(dir) {
+        dir if cfg!(windows) => PathBuf::from(dir.to_string_lossy().to_lowercase()),
+        dir => dir,
+    };
+    let (own, repo) = (real(store.root()), paths::repo().ok());
     let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
-    let mut around = managed.chain(&repo);
-    let dir = around.find(|dir| own.starts_with(fs::resolved(dir)))?;
+    let mut around = managed.chain(&model.others).chain(&repo);
+    let dir = around.find(|dir| own.starts_with(real(dir)))?;
     Some(format!(
-        "ws would keep copies of private files in {}, which mise copies whole or git has. Have its state \
-         directory elsewhere (WS_STATE_DIR, XDG_STATE_HOME)",
+        "ws would keep copies of private files in {}, which mise manages or git has. Have its state directory \
+         elsewhere (WS_STATE_DIR), and look at what is in it by now",
         dir.display()
     ))
 }
@@ -1260,7 +1280,9 @@ pub(crate) fn looked_at(store: &mut Store, home: &Path, to_change: bool) -> Mode
     }
     if model.errors.is_empty() {
         model.render_templates();
-        if exposed.is_none() {
+        if let Some(why) = exposed {
+            term::warn(&format!("nothing is recorded: {why}"));
+        } else {
             model::record_agreed(&model, store, "observe");
         }
     }
@@ -1495,7 +1517,8 @@ mod tests {
             println!("{}", String::from_utf8_lossy(&ended.stdout));
             eprintln!("{}", String::from_utf8_lossy(&ended.stderr));
             std::fs::remove_dir_all(&dir).unwrap();
-            assert!(ended.status.success(), "{}", ended.status);
+            let is_one = String::from_utf8_lossy(&ended.stdout).contains("1 passed");
+            assert!(ended.status.success() && is_one, "{}", ended.status);
             return;
         };
         let mut wrong = Vec::new();

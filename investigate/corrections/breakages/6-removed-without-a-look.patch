@@ -1,7 +1,7 @@
 # noticed-by: lib dotfiles::reconcile::tests::what_is_saved_right_before_the_change_is_neither_removed_nor_replaced
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -236,7 +236,7 @@
+@@ -238,7 +238,7 @@
      if is_gone(path) {
          return Ok(());
      }

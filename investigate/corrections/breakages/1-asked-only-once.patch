@@ -2,7 +2,7 @@
 # noticed-by: lib core::fs::tests::a_dotfile_that_cannot_be_compared_when_windows_tries_again_stays
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -506,7 +506,7 @@
+@@ -513,7 +513,7 @@
      let started = std::time::Instant::now();
      loop {
          match seen(path, most) {

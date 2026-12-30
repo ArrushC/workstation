@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index what_is_saved_right_before_mise_is_started_stays
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -781,7 +781,7 @@
+     }
+     if let Some(target) = &p.mise_apply {
+         // (The last look that ws has: from here on it is mise that writes.)
+-        if !before.last().is_some_and(|it| fs::is_still(&item.live, it)) {
++        if false && !before.last().is_some_and(|it| fs::is_still(&item.live, it)) {
+             red_err(&format!("stopped: {}: {}.", tilde(&item.live), fs::SAVED));
+             report_backup(&set);
+             return false;

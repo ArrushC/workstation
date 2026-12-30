@@ -112,7 +112,9 @@ pub fn refuses(so: &str) -> bool {
     let is_open = crate::core::paths::state_dir().map(|dir| {
         let root = dir.join("dotfiles");
         let is_nowhere = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotADirectory;
-        let is_known = std::fs::read(root.join("baseline.json")).map_or_else(is_nowhere, |_| true);
+        // (Asked again for a moment where Windows says that another program holds it.)
+        let index = fs::seen_at_last(&root.join("baseline.json"), u64::MAX);
+        let is_known = index.map_or_else(is_nowhere, |index| index.is_some());
         // (Without a home no index counts as this one's: that something lies there is seen all the same.)
         let home = crate::core::paths::home_string().unwrap_or_default();
         !is_known
@@ -216,7 +218,7 @@ impl Store {
     /// Put back the index that a person chose by its `digest`, under the lock. `false`: none is so.
     pub fn put_back(digest: &str) -> anyhow::Result<bool> {
         let root = crate::core::paths::state_dir()?.join("dotfiles");
-        if !root.is_dir() {
+        if fs::is_gone(&root) && !fs::leads_nowhere(&root) {
             return Ok(false); // (and the lock would make it)
         }
         let store = Store::at(&root, &crate::core::paths::home_string()?, LOCK_TIMEOUT);

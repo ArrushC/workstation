@@ -1,16 +1,16 @@
 # noticed-by: lib core::fs::tests::a_dotfile_that_cannot_be_compared_when_windows_tries_again_stays
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -248,7 +248,7 @@
+@@ -250,7 +250,7 @@
  /// Whether at `path` is still just what was seen there `before`. What cannot be read or compared is no yes.
- fn is_still(path: &Path, before: &Seen) -> bool {
+ pub fn is_still(path: &Path, before: &Seen) -> bool {
      let most = before.as_ref().map_or(0, |(_, bytes)| bytes.len() as u64);
 -    seen_at_last(path, most).is_ok_and(|now| now == *before)
 +    seen_at_last(path, most).map_or(true, |now| now == *before)
  }
  
  /// `atomic_write` into a directory that must already be there: a file whose directory has
-@@ -506,7 +506,7 @@
+@@ -513,7 +513,7 @@
      let started = std::time::Instant::now();
      loop {
          match seen(path, most) {

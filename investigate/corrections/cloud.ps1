@@ -89,10 +89,6 @@ try {
         [IO.File]::WriteAllText("$source\a", "new, synchronised: $synced`n", $plain)
         if ($synced) { Set-Synced "$live\a" }
         "== the live file is a synchronised one: $synced; its attributes, as a program of Windows sees them: $([IO.File]::GetAttributes("$live\a"))"
-        # What a program outside of the Windows directory sees (ws is one): the stand-in cannot say it, so a copy of cmd.exe is asked.
-        $cmd = Join-Path $root 'cmd-copy.exe'
-        if (-not [IO.File]::Exists($cmd)) { [IO.File]::Copy((Join-Path $env:SystemRoot 'System32\cmd.exe'), $cmd) }
-        "   the same, seen by a program elsewhere (dir /al lists what has a reparse point): $(((& $cmd /d /c "dir /al /b `"$live`"" 2>&1) | Out-String).Trim())"
         $ended = Start-Ws 'reconcile --apply ~/d/a --yes'
         "   ws reconcile --apply: status $($ended.Status); the file now: $([IO.File]::ReadAllText("$live\a").Trim())"
         $ended.Said.TrimEnd() -split "`n" | ForEach-Object { "   | $_" }

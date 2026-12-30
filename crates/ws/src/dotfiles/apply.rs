@@ -269,6 +269,8 @@ struct Found {
     /// mise named no config root though it listed files: that one check could not run.
     no_root: bool,
     store_root: PathBuf,
+    /// Why no copy may be kept there, when that is so.
+    exposed: Option<String>,
     /// For each file at risk whose replacement mise could not show (by live path): a digest
     /// of what could be seen of it, which is what mise said and the template file's bytes.
     unseen: BTreeMap<String, String>,
@@ -326,7 +328,11 @@ fn decide(refusal: Option<String>) -> Decision {
             return Decision::Stop;
         }
     };
-    match back_up(&fresh.risky, &fresh.store_root, &home) {
+    let is_kept = match &fresh.exposed {
+        Some(why) => Err(format!("couldn't back up anything: {why}.")),
+        None => back_up(&fresh.risky, &fresh.store_root, &home),
+    };
+    match is_kept {
         Ok((count, dir)) => {
             // Writing the copies took time. A file saved again meanwhile is not the file that
             // was copied: look once more before mise is told a backup exists.
@@ -416,9 +422,10 @@ fn check(home: &Path) -> Result<Found, Problem> {
             home,
         },
     );
-    if let Some(error) = super::hook::why_not(&store, &model) {
-        return Err(Problem::CouldntRun(error));
+    if let Some(error) = model.errors.first() {
+        return Err(Problem::CouldntRun(error.clone()));
     }
+    let exposed = super::reconcile::exposed(&store, &model);
     let checked = model.items.len();
     let mut risky = Vec::new();
     let mut unseen = BTreeMap::new();
@@ -458,6 +465,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
         checked,
         no_root,
         store_root: store.root().to_path_buf(),
+        exposed,
         unseen,
     })
 }

@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index nor_in_another_repository_or_under_another_spelling
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1256,7 +1256,7 @@
+ pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
+     // (Windows takes no notice of case, and of what is not there yet nothing else says how it is written.)
+     let real = |dir: &Path| match fs::resolved(dir) {
+-        dir if cfg!(windows) => PathBuf::from(dir.to_string_lossy().to_lowercase()),
++        dir if false && cfg!(windows) => PathBuf::from(dir.to_string_lossy().to_lowercase()),
+         dir => dir,
+     };
+     let (own, repo) = (real(store.root()), paths::repo().ok());

@@ -26,7 +26,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use super::backup::{LOCAL_EDIT, NO_BASELINE};
-use super::model::{self, Load, Model};
+use super::model::{self, Load};
 use super::reconcile;
 use super::store::{self, Store};
 use crate::core::{paths, term};
@@ -158,7 +158,8 @@ fn record(refusal: Option<String>) -> u8 {
                 home: &home,
             },
         );
-        if let Some(error) = why_not(&store, &model) {
+        let error = model.errors.first().cloned();
+        if let Some(error) = error.or_else(|| reconcile::exposed(&store, &model)) {
             err(&format!("ws baseline: not recorded ({error})"));
             return Ok(());
         }
@@ -174,12 +175,6 @@ fn record(refusal: Option<String>) -> u8 {
         ));
     }
     0
-}
-
-/// Why nothing can be said of the managed files, or no copy of one kept.
-pub(super) fn why_not(store: &Store, model: &Model) -> Option<String> {
-    let first = model.errors.first().cloned();
-    first.or_else(|| reconcile::exposed(store, model))
 }
 
 /// What the pre-apply check found.
@@ -280,8 +275,12 @@ fn check() -> Result<Checked, String> {
             home: &home,
         },
     );
-    if let Some(error) = why_not(&store, &model) {
-        return Err(error);
+    if let Some(error) = model.errors.first() {
+        return Err(error.clone());
+    }
+    let is_any_at_risk = model.items.iter().any(|it| model::at_risk(it).is_some());
+    if let Some(why) = reconcile::exposed(&store, &model).filter(|_| is_any_at_risk) {
+        return Err(format!("something has to be backed up first, and {why}"));
     }
     let (set, failed) = model::snapshot(&model, store.root()).map_err(say)?;
     let saved = set

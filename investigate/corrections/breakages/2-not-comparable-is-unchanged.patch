@@ -2,9 +2,9 @@
 # noticed-by: lib dotfiles::reconcile::tests::what_is_saved_right_before_the_change_is_neither_removed_nor_replaced
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -248,7 +248,7 @@
+@@ -250,7 +250,7 @@
  /// Whether at `path` is still just what was seen there `before`. What cannot be read or compared is no yes.
- fn is_still(path: &Path, before: &Seen) -> bool {
+ pub fn is_still(path: &Path, before: &Seen) -> bool {
      let most = before.as_ref().map_or(0, |(_, bytes)| bytes.len() as u64);
 -    seen_at_last(path, most).is_ok_and(|now| now == *before)
 +    seen_at_last(path, most).map_or(true, |now| now == *before)

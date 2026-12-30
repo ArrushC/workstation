@@ -28,3 +28,14 @@ What `shown.sh` runs, and what is expected on Windows before the corrections:
 | `a_large_dotfile_is_reconciled_as_before` | passes | what has to stay as it is |
 
 After the corrections every one of them is expected to pass.
+
+**Fourth commit** (`stage`: `corrected`; the third only tried the endpoint script): the second draft, with what two
+independent reviews of the first one found, and their tests. Written before it ran:
+
+- Every test of `tests.txt` passes, the seven new ones too, and so does the whole suite.
+- Each patch of `breakages/` is noticed by the tests that it names (8 to 12 are new).
+- `cloud.ps1`: open. A review says that a dotfile kept in step by OneDrive or the like cannot be written any more,
+  because such a file has a reparse point. Microsoft's documentation says of the same interface both that most
+  programs see that reparse point and that it is hidden from all programs outside of the Windows directory. If `ws`
+  ends with 0 on the synchronised file and the file has the new content, it is hidden from it, and the finding is
+  left for other kinds of reparse points; if it ends with 1, the draft has to change.

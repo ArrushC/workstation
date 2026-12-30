@@ -222,6 +222,8 @@ impl Item {
 #[derive(Debug, Default)]
 pub struct Model {
     pub entries: Vec<Rc<Entry>>,
+    /// Both sides of every other entry (a link, or a file that mise tracks): `ws` leaves those to mise.
+    pub others: Vec<PathBuf>,
     pub items: Vec<Item>,
     /// Line and block edits mise has not applied.
     pub edits: Vec<Value>,
@@ -712,6 +714,8 @@ fn build(model: &mut Model, store: &Store, doc: &Value, home: &Path) -> Result<(
             target,
         });
         if entry.mode != "copy" && entry.mode != "template" {
+            let sides = [&entry.path, &entry.source];
+            model.others.extend(sides.map(PathBuf::clone));
             continue; // symlink and track entries: mise's own history covers `track`
         }
         if entry.template() && entry.source.is_dir() {

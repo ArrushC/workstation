@@ -279,7 +279,7 @@ fn each_of_the_three_functions_keeps_it() {
             .env(HOW, how)
             .env("WS_DEBUG_REPLACE", format!("refused:{NAME}"));
         let ended = left::start(command, "").finish();
-        if !ended.ok() {
+        if !(ended.ok() && ended.out.contains("1 passed")) {
             println!("{how}: {}{}", ended.out, ended.err);
             wrong.push(how);
         }
@@ -458,7 +458,7 @@ fn short_and_long_paths_are_replaced_alike() {
         .current_dir(&place.0)
         .env(HERE, "1");
     let ended = left::start(command, "").finish();
-    assert!(ended.ok(), "{ended:?}");
+    assert!(ended.ok() && ended.out.contains("1 passed"), "{ended:?}");
 }
 
 /// A directory of the test's own on another file system than `place`, where this machine has one.
@@ -589,7 +589,7 @@ fn what_is_kept_is_kept_somewhere_whatever_the_private_directory_is() {
             for line in ended.out.lines().filter(|line| line.contains("not shown")) {
                 println!("{}: {line}", what);
             }
-            if !ended.ok() {
+            if !(ended.ok() && ended.out.contains("1 passed")) {
                 println!("{}, elsewhere: {is_elsewhere}: {ended:?}", what);
                 wrong.push(what);
             }
@@ -957,7 +957,7 @@ fn a_temporary_file_that_stays_is_said() {
         ])
         .env(HERE, "1");
     let ended = left::start(command, "").finish();
-    assert!(ended.ok(), "{ended:?}");
+    assert!(ended.ok() && ended.out.contains("1 passed"), "{ended:?}");
     let Some(stays) = ended
         .out
         .lines()
@@ -991,5 +991,5 @@ fn a_replacement_that_took_effect_is_no_failure() {
         .env(HERE, "1")
         .env("WS_DEBUG_REPLACE", format!("made:{NAME}"));
     let ended = left::start(command, "").finish();
-    assert!(ended.ok(), "{ended:?}");
+    assert!(ended.ok() && ended.out.contains("1 passed"), "{ended:?}");
 }

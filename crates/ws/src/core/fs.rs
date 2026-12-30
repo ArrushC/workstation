@@ -191,6 +191,8 @@ pub(crate) fn read_ordinary(path: &Path, most: u64) -> io::Result<(Identity, Vec
     if !is_ordinary {
         return Err(io::Error::other("it is not an ordinary file"));
     }
+    #[cfg(test)]
+    cut_short::READ.set(cut_short::READ.get() + 1);
     let mut bytes = Vec::new();
     let more = most.saturating_add(1);
     (&file).take(more).read_to_end(&mut bytes)?;
@@ -243,10 +245,10 @@ pub fn remove_seen(path: &Path, before: &Seen) -> io::Result<()> {
 }
 
 /// Why a file stays that was to be replaced or removed.
-const SAVED: &str = "it was changed while this was written, or whether it was cannot be told";
+pub const SAVED: &str = "it was changed meanwhile, or whether it was cannot be told";
 
 /// Whether at `path` is still just what was seen there `before`. What cannot be read or compared is no yes.
-fn is_still(path: &Path, before: &Seen) -> bool {
+pub fn is_still(path: &Path, before: &Seen) -> bool {
     let most = before.as_ref().map_or(0, |(_, bytes)| bytes.len() as u64);
     seen_at_last(path, most).is_ok_and(|now| now == *before)
 }
@@ -291,7 +293,9 @@ pub(crate) fn replace(
     was_there: bool,
     still: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
-    let (was, before) = (owned::identity(path).ok(), seen(path, COMPARED));
+    let is_long = path.symlink_metadata().map_or(0, |is| is.len());
+    let most = COMPARED.max(is_long).max(data.len() as u64);
+    let (was, before) = (owned::identity(path).ok(), seen(path, most));
     let temp = write_temp(by, path, data, mode)?;
     let ended = if still() {
         rename_over(&temp, path, was, still)
@@ -301,7 +305,7 @@ pub(crate) fn replace(
         discard(&temp);
         return Ok(false);
     };
-    let now = seen(path, COMPARED);
+    let now = seen(path, most);
     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
     let error = match ended {
         // (Also where a failure was reported: a network can lose the answer.)
@@ -383,7 +387,7 @@ pub(crate) fn left_beside(path: &Path) -> Result<Vec<PathBuf>, String> {
     let paths = entries.iter().map(std::fs::DirEntry::path);
     let mut left: Vec<PathBuf> = paths.filter(is_one).collect();
     // (The newest first: not all may be looked at.)
-    left.sort_by_key(|path| {
+    left.sort_by_cached_key(|path| {
         std::cmp::Reverse(path.symlink_metadata().and_then(|m| m.modified()).ok())
     });
     Ok(left)
@@ -472,8 +476,11 @@ pub(crate) fn put_back(
     discard(&temp);
     let what = match (ended, now) {
         (_, now) if temp.is_in_place(&now, &data) => return Ok(true),
-        (Err(error), _) => return Err(why(error)),
-        (Ok(()), Ok(_)) => CHANGED.to_string(),
+        // (Some file systems have another number for it under its second name.)
+        (Ok(()), Ok(Some((_, now)))) if now == data => return Ok(true),
+        (Err(error), Ok(_)) => return Err(why(error)),
+        (Err(error), Err(_)) => format!("whether it has its place cannot be told ({error})"),
+        (Ok(()), Ok(_)) => "another program changed it right after it had its place".to_string(),
         (Ok(()), Err(error)) => format!("it has its place, but it cannot be read again ({error})"),
     };
     Err(format!(
@@ -502,7 +509,7 @@ pub fn seen(path: &Path, most: u64) -> io::Result<Seen> {
 }
 
 /// `seen`, and asked again where the file is only held for now (`is_held`).
-fn seen_at_last(path: &Path, most: u64) -> io::Result<Seen> {
+pub fn seen_at_last(path: &Path, most: u64) -> io::Result<Seen> {
     let started = std::time::Instant::now();
     loop {
         match seen(path, most) {
@@ -562,7 +569,8 @@ fn fill(mut file: &std::fs::File, data: &[u8], mode: Option<u32>) -> io::Result<
 
 /// On Windows another program can hold a file for a moment (endpoint protection opens what was written),
 /// which fails what is done to it with "access denied" or "sharing violation": those two, and only those,
-/// are retried for at most a second.
+/// are tried again, each thing that is done for at most a second from its first try. (A replacement of a dotfile
+/// looks, renames and looks once more: about three seconds at worst.)
 fn is_held(error: &io::Error, since: std::time::Instant) -> bool {
     let is_one = cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32));
     is_one && since.elapsed() < std::time::Duration::from_secs(1)
@@ -656,7 +664,12 @@ pub fn resolved(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or(path.to_path_buf());
     let there = |dir: &Path| Some((dir.canonicalize().ok()?, path.strip_prefix(dir).ok()?));
     let found = path.ancestors().find_map(there);
-    found.map_or(path.clone(), |(dir, rest)| dir.join(rest))
+    let (dir, rest) = found.unwrap_or((path.clone(), Path::new("")));
+    // (After what is not there `..` leads back, to what may be there.)
+    rest.components().fold(dir, |at, part| match part {
+        std::path::Component::ParentDir => beside(&at).to_path_buf(),
+        part => at.join(part).canonicalize().unwrap_or(at.join(part)),
+    })
 }
 
 /// Debug builds only (the tests' builds): `WS_DEBUG_REPLACE=<how>:<file name>` makes the
@@ -781,6 +794,8 @@ pub(crate) mod cut_short {
         static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
         static AFTERWARDS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
         static AT: RefCell<Vec<Then>> = const { RefCell::new(Vec::new()) };
+        /// How many files have been read (`read_ordinary`).
+        pub(crate) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// Do `what` once, when `point` is reached next: "installed" (one was put back, and is not
@@ -1347,16 +1362,28 @@ mod tests {
         is_read
     }
 
+    /// Also of what is not there yet, and where `..` leads back from it.
+    #[test]
+    fn a_path_is_resolved_as_far_as_it_is_there() {
+        let dir = scratch("resolved").canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("real").join("in")).unwrap();
+        link(&dir.join("real"), &dir.join("link"));
+        let is = |path: &str| resolved(&dir.join(path));
+        assert_eq!(is("link/in"), dir.join("real/in"));
+        assert_eq!(is("link/new/one"), dir.join("real/new/one"));
+        assert_eq!(is("new/one/../two"), dir.join("new/two"));
+        assert_eq!(is("new/../link/in"), dir.join("real/in"));
+        assert_eq!(is("new/../link/later"), dir.join("real/later"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// One is put back, and only where just those bytes were read again at its place that is a success.
     /// What else can be by then is told apart, nothing at the place is touched, and what it was copied
     /// from stays.
     #[test]
     fn what_is_put_back_is_called_so_only_once_it_was_read_again() {
         let dir = scratch("read-again");
-        if reads_anything(&dir) {
-            println!("not shown: this account is not held to permissions");
-            return;
-        }
+        let reads_anything = reads_anything(&dir);
         let whole = |_: &[u8]| Ok(1);
         let (file, from) = (dir.join("index"), dir.join(".index.ws-tmp-77"));
         let mut wrong = Vec::new();
@@ -1366,10 +1393,16 @@ mod tests {
             #[cfg(windows)]
             "closed for a moment",
             "changed",
+            "the same under another number",
             "a directory",
             "gone",
             "there before",
+            "there before, closed",
         ] {
+            if reads_anything && what.contains("closed") {
+                println!("{what}: not shown: this account is not held to permissions");
+                continue;
+            }
             std::fs::write(&from, b"chosen").unwrap();
             let held = Held::default();
             let (at, holds) = (file.clone(), held.clone());
@@ -1384,19 +1417,28 @@ mod tests {
                     std::fs::write(at.with_file_name("other"), b"theirs").unwrap();
                     std::fs::rename(at.with_file_name("other"), &at).unwrap();
                 }),
+                // (As where a file system has another number for a second name.)
+                "the same under another number" => cut_short::at("installed", move || {
+                    std::fs::write(at.with_file_name("other"), b"chosen").unwrap();
+                    std::fs::rename(at.with_file_name("other"), &at).unwrap();
+                }),
                 "a directory" => cut_short::at("installed", move || {
                     std::fs::remove_file(&at).unwrap();
                     std::fs::create_dir(&at).unwrap();
                 }),
                 "gone" => cut_short::at("installed", move || std::fs::remove_file(&at).unwrap()),
                 "there before" => std::fs::write(&file, b"there").unwrap(),
+                "there before, closed" => {
+                    std::fs::write(&file, b"there").unwrap();
+                    close_to_readers(&at, &holds);
+                }
                 _ => {}
             }
             let ended = put_back(&file, 100, &whole, &digest(b"chosen"));
             let there = read_after_all(&file, &held);
             println!("{what}: {ended:?}; there now: {there:?}");
             let is_right = match what {
-                "as it was" | "closed for a moment" => {
+                "as it was" | "closed for a moment" | "the same under another number" => {
                     ended == Ok(true) && there.as_deref() == Some(b"chosen")
                 }
                 "closed" => {
@@ -1406,6 +1448,10 @@ mod tests {
                 "changed" => there.as_deref() == Some(b"theirs") && ended.is_err(),
                 "a directory" => file.is_dir() && ended.is_err(),
                 "gone" => is_gone(&file) && ended.is_err(),
+                "there before, closed" => {
+                    there.as_deref() == Some(b"there")
+                        && ended.is_err_and(|why| why.contains("cannot be told"))
+                }
                 _ => there.as_deref() == Some(b"there") && ended.is_err(),
             };
             assert_eq!(std::fs::read(&from).unwrap(), b"chosen", "{what}");
@@ -1450,9 +1496,11 @@ mod tests {
         );
         assert_eq!(read.borrow().len(), LOOKED_AT);
         let last = LOOKED_AT.to_string();
+        cut_short::READ.set(0);
         let ended = put_back(&file, 100, &whole, &digest(last.as_bytes()));
         println!("the oldest of {}: {ended:?}", LOOKED_AT + 1);
-        assert_eq!(ended, Ok(false), "one that was not looked at was read");
+        assert_eq!(ended, Ok(false), "one that was not looked at was put back");
+        assert_eq!(cut_short::READ.get(), LOOKED_AT, "so many were read");
         let newest = put_back(&file, 100, &whole, &digest(b"0"));
         assert_eq!(newest, Ok(true));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1463,10 +1511,7 @@ mod tests {
     #[test]
     fn a_dotfile_that_cannot_be_compared_stays() {
         let dir = scratch("not-compared");
-        if reads_anything(&dir) {
-            println!("not shown: this account is not held to permissions");
-            return;
-        }
+        let reads_anything = reads_anything(&dir);
         let large = || vec![b'x'; COMPARED as usize + 1];
         let mut wrong = Vec::new();
         for what in [
@@ -1476,6 +1521,10 @@ mod tests {
             "large before",
             "large, and as it was",
         ] {
+            if reads_anything && what == "closed" {
+                println!("{what}: not shown: this account is not held to permissions");
+                continue;
+            }
             let (to, kept, held) = (dir.join("dotfile"), dir.join("kept"), Held::default());
             let backed_up = if what.starts_with("large ") && what != "large now"
                 || what.starts_with("large,")
