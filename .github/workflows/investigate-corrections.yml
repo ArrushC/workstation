@@ -1,0 +1,104 @@
+name: investigate-corrections
+# Never merged: this file and investigate/corrections/ exist on the branch
+# investigate/0.3.1-corrections alone. What is shown here, and what is expected of each commit, was
+# written down before it ran: investigate/corrections/design.md.
+on:
+  push:
+    branches:
+      - investigate/0.3.1-corrections
+
+permissions:
+  contents: read
+
+concurrency:
+  group: investigate-corrections-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_NET_RETRY: '5'
+
+jobs:
+  # The tests of the findings, one after another, with what each of them saw.
+  shown:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: The tests of the findings
+        shell: bash
+        run: bash investigate/corrections/shown.sh
+
+  # Only for the corrected program: the whole suite, as ws-ci.yml runs it on Windows.
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      stage: ${{ steps.stage.outputs.stage }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: stage
+        shell: bash
+        run: |
+          stage="$(tr -d '[:space:]' <investigate/corrections/stage)"
+          case "$stage" in
+          before | corrected) ;;
+          *)
+            echo "::error::investigate/corrections/stage says neither before nor corrected"
+            exit 1
+            ;;
+          esac
+          echo "stage=$stage" | tee -a "$GITHUB_OUTPUT"
+
+  whole:
+    needs: stage
+    if: ${{ needs.stage.outputs.stage == 'corrected' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - uses: jdx/mise-action@94c60b39bc2d90ab2f9bab27f38d3cc4812c1834 # v5.1.0
+        with:
+          version: 2026.12.0
+          install: false
+          cache: false
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  # Each deliberate breakage that only Windows can notice, or that Windows has to notice too.
+  breakages:
+    needs: stage
+    if: ${{ needs.stage.outputs.stage == 'corrected' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Every breakage is noticed
+        shell: bash
+        run: bash investigate/corrections/breakages.sh

@@ -79,6 +79,8 @@ classify() {
   # What ws-ci.yml's notice job gets its ws from (scripts/test-ws-pinned-release.sh runs it).
   scripts/ws-pinned-release.py) ;;
   docs/* | .claude/* | .gitignore | .gitleaks.toml) ;;
+  # The experiments of this branch alone, which is never merged: no job of lint.yml reads them.
+  investigate/*) ;;
   mise.lock | mise.*.lock | locks/* | configs/*) ;;
   .github/workflows/*) ;;
   # The Rust workspace: .github/workflows/ws-ci.yml builds and tests it on its own paths.

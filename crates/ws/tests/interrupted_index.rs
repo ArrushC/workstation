@@ -905,48 +905,92 @@ fn with_a_directory(case: &str) -> Place {
     place
 }
 
-/// The state directory lies in a directory that mise copies whole, on either side, or a link leads there: what
-/// has to be kept after a failure would be taken for a dotfile. Nothing is changed then, for any file, and
-/// that is said; what only looks goes on.
+/// The state directory lies in a directory that mise copies whole, on either side, or in the checkout, or a link
+/// leads there: also a link that is an entry, and also where nothing of it is there yet. The copies of private
+/// files in it would be taken for dotfiles. No command puts one there or changes a file, and that is said;
+/// what only looks goes on, and records nothing.
 #[test]
-fn a_state_directory_in_what_mise_copies_stops_a_reconcile() {
-    for (n, (inside, by_a_link)) in [
+fn a_state_directory_in_what_mise_copies_is_not_used() {
+    let mut wrong = Vec::new();
+    for (inside, by_a_link) in [
         ("home/d", false),
         ("home/.config/mise/dotfiles/d", false),
         ("home/d", true),
         ("home/.config/mise/dotfiles/d", true),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let place = with_a_directory(&format!("inside-{n}"));
-        let real = place.world.root.join(inside).join("state");
-        std::fs::create_dir(&real).unwrap();
-        let mut state = real.clone();
-        if by_a_link {
-            state = place.world.root.join("state-by-a-link");
-            left::link_to_directory(&state, &real);
+        ("home/.config/mise", false),
+        ("home/linked", false),
+    ] {
+        for is_first in [true, false] {
+            let name = format!(
+                "inside-{}-{by_a_link}-{is_first}",
+                inside.replace(['/', '.'], "-")
+            );
+            let place = with_a_directory(&name);
+            let root = &place.world.root;
+            // (`~/linked` is an entry that is a link into the checkout: mise makes it so.)
+            let source = place.world.checkout().join("dotfiles").join("linked");
+            std::fs::create_dir(&source).unwrap();
+            left::link_to_directory(&root.join("home").join("linked"), &source);
+            let mut state = root.join(inside).join("ws").join("state");
+            if by_a_link {
+                left::link_to_directory(&root.join("by-a-link"), &root.join(inside));
+                state = root.join("by-a-link").join("ws").join("state");
+            }
+            if !is_first {
+                std::fs::create_dir_all(state.join("dotfiles")).unwrap();
+            }
+            let before = place.everything();
+            let set = [("WS_STATE_DIR", state.to_str().unwrap())];
+            for (args, more, code, words) in [
+                (&["baseline", "snapshot"][..], None, 3, "couldn't run"),
+                (&["baseline", "record"], None, 0, "not recorded"),
+                (&["apply"], None, 1, "nothing applied"),
+                (
+                    &["reconcile", "--record", "~/.rc", "--yes"],
+                    None,
+                    1,
+                    "nothing was changed",
+                ),
+                (
+                    &["reconcile", "--apply", "~/.rc", "--yes"],
+                    None,
+                    1,
+                    "nothing was changed",
+                ),
+                (
+                    &["reconcile", "--merge", "~/.both", "--yes"],
+                    None,
+                    1,
+                    "nothing was changed",
+                ),
+                (
+                    &["baseline", "snapshot"],
+                    Some("WS_NO_BACKUP"),
+                    0,
+                    "without a backup",
+                ),
+            ] {
+                let mut set = set.to_vec();
+                set.extend(more.map(|name| (name, "1")));
+                let ended = place.ws(args, &set);
+                let is_said = ended.err.contains("would keep copies of private files")
+                    && ended.err.contains(words);
+                if ended.code != Some(code) || !is_said || place.everything() != before {
+                    println!("{name}: {args:?} {more:?}: {:?} {}", ended.code, ended.err);
+                    wrong.push(format!("{name}: {}", args.join(" ")));
+                }
+            }
+            let listed = place.ws(&["reconcile", "--list"], &set);
+            assert!(listed.ok() && listed.out.contains(".rc"), "{listed:?}");
+            let ended = place.session("!key:alt-a:~/.rc", "y\n\n", &set);
+            assert!(!ended.ok() && !place.was_started("fzf"), "{ended:?}");
+            if place.everything() != before {
+                println!("{name}: changed after all");
+                wrong.push(name);
+            }
         }
-        let set = [("WS_STATE_DIR", state.to_str().unwrap())];
-        let ended = place.ws(&["reconcile", "--list"], &set);
-        assert!(ended.ok() && ended.out.contains(".rc"), "{ended:?}");
-        // (Its store is made by now, and nothing else.)
-        std::fs::create_dir_all(state.join("dotfiles")).unwrap();
-        let before = place.everything();
-        for args in [
-            &["reconcile", "--record", "~/.rc", "--yes"][..],
-            &["reconcile", "--apply", "~/.rc", "--yes"],
-            &["reconcile", "--merge", "~/.both", "--yes"],
-        ] {
-            let ended = place.ws(args, &set);
-            assert!(!ended.ok(), "{inside}, {args:?}: {ended:?}");
-            assert!(ended.err.contains("which mise copies whole"), "{ended:?}");
-            assert!(ended.err.contains("nothing was changed"), "{ended:?}");
-        }
-        let ended = place.session("!key:alt-a:~/.rc", "y\n\n", &set);
-        assert!(!ended.ok() && !place.was_started("fzf"), "{ended:?}");
-        assert_eq!(place.everything(), before);
     }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// What a `ws` leaves that is killed while it writes, or right after it, before the file has its place: of a
@@ -2023,11 +2067,158 @@ fn a_state_directory_that_cannot_be_entered_stops_a_change() {
         }
     }
     assert_eq!(place.changes_by_mise(), Vec::<String>::new());
-    // An index that is there and cannot be read is there: the variables are what they were.
-    mode(&place.index(), 0o000);
-    let codes = OVERRIDES.map(|set| place.ws(&hook, set).code);
-    mode(&place.index(), 0o600);
-    assert_eq!(codes[1..], [Some(0); 3]);
+}
+
+/// An index that is there and cannot be read, for as long as what is returned is kept (on Unix: from now
+/// on): another program has it for itself, or this account may not read it.
+fn close_to_readers(index: &Path) -> std::fs::File {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::fs::File::open(index).unwrap();
+        std::fs::set_permissions(index, std::fs::Permissions::from_mode(0o000)).unwrap();
+        file
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).share_mode(0).open(index).unwrap()
+    }
+}
+
+/// An index that is there and cannot be read stops every change, whatever is set: nobody can say which
+/// edits it would call local. What only looks goes on, and once it can be read all is as before.
+#[test]
+fn an_index_that_cannot_be_read_stops_a_change() {
+    let mut wrong = Vec::new();
+    for how in ["closed", "a directory"] {
+        let place = edited(&format!("unread-{}", how.replace(' ', "-")));
+        let (index, aside) = (place.index(), place.world.root.join("index-before"));
+        let before = place.everything();
+        let mut held = None;
+        if how == "closed" {
+            #[cfg(unix)]
+            if left::reads_anything(&place.world.root) {
+                continue;
+            }
+            held = Some(close_to_readers(&index));
+        } else {
+            std::fs::rename(&index, &aside).unwrap();
+            std::fs::create_dir(&index).unwrap();
+        }
+        for set in OVERRIDES {
+            for (args, code) in [
+                (&["baseline", "snapshot"][..], 3),
+                (&["apply"], 1),
+                (&["edit", "~/.rc"], 1),
+                (&["record"], 1),
+                (&["reconcile", "--apply", "~/.rc", "--yes"], 1),
+                (&["reconcile", "--record", "~/.rc", "--yes"], 1),
+                (&["baseline", "record"], 0),
+            ] {
+                let ended = place.ws(args, set);
+                let is_said = ended.err.contains("can't read")
+                    && ended.err.contains("has to be settled first");
+                if ended.code != Some(code) || !is_said {
+                    println!("{how}: {args:?} {set:?}: {:?} {:?}", ended.code, ended.err);
+                    wrong.push((how, args.join(" "), set.len()));
+                }
+            }
+        }
+        for args in [
+            &["baseline", "status"][..],
+            &["reconcile", "--list"],
+            &["reconcile", "--backups"],
+            &["status"],
+            &["diff"],
+        ] {
+            let ended = place.ws(args, &[]);
+            assert!(ended.ok(), "{how}: {args:?}: {ended:?}");
+        }
+        assert_eq!(place.changes_by_mise(), Vec::<String>::new(), "{how}");
+        drop(held);
+        if how == "closed" {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&index, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+        } else {
+            std::fs::remove_dir(&index).unwrap();
+            std::fs::rename(&aside, &index).unwrap();
+        }
+        assert_eq!(place.everything(), before, "{how}");
+        let codes = OVERRIDES.map(|set| place.ws(&["baseline", "snapshot"], set).code);
+        assert_eq!(codes, [Some(0); 4], "{how}: once it can be read");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Without a home (its variable is missing or empty, or, on Unix, no text), and a state directory that is
+/// named by a variable: an interrupted index stops a change all the same. A whole one, and none yet, stop nothing.
+#[test]
+fn an_interrupted_index_stops_a_change_where_no_home_is_known() {
+    let hook = ["baseline", "snapshot"];
+    let mut wrong = Vec::new();
+    for (index, code) in [("interrupted", 3), ("whole", 0), ("none yet", 0)] {
+        let place = edited(&format!("no-home-{}", index.replace(' ', "-")));
+        match index {
+            "interrupted" => drop(place.interrupt()),
+            "none yet" => {
+                std::fs::rename(place.dotfiles(), place.world.root.join("before")).unwrap()
+            }
+            _ => {}
+        }
+        #[cfg(windows)]
+        let homes = [OsString::new()];
+        #[cfg(unix)]
+        let homes = {
+            use std::os::unix::ffi::OsStringExt;
+            let mut name = place.world.root.join("home-").into_os_string().into_vec();
+            name.push(0xff);
+            let name = OsString::from_vec(name);
+            std::os::unix::fs::symlink(place.world.home(), &name).unwrap();
+            [OsString::new(), name]
+        };
+        for home in homes {
+            for set in &OVERRIDES[1..] {
+                let mut command = place.command(&hook, set);
+                command.env("HOME", &home).env("USERPROFILE", &home);
+                let ended = left::start(command, "").finish();
+                if ended.code != Some(code) {
+                    println!(
+                        "{index}, {home:?}, {set:?}: {:?} {:?}",
+                        ended.code, ended.err
+                    );
+                    wrong.push((index, home.clone(), set.len()));
+                }
+            }
+        }
+    }
+    // And no directory at all that it could be in: nobody can say.
+    let place = edited("no-home-no-state");
+    for set in OVERRIDES {
+        let mut command = place.command(&hook, set);
+        for name in [
+            "HOME",
+            "USERPROFILE",
+            "WS_STATE_DIR",
+            "XDG_STATE_HOME",
+            "LOCALAPPDATA",
+        ] {
+            command.env_remove(name);
+        }
+        let ended = left::start(command, "").finish();
+        if ended.code != Some(3) {
+            println!(
+                "no home, no state directory, {set:?}: {:?} {:?}",
+                ended.code, ended.err
+            );
+            wrong.push(("no state directory", OsString::new(), set.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// A state directory that is a link to where nothing is just now (another disk that is away): what
@@ -2194,6 +2385,34 @@ fn what_is_saved_during_the_first_write_of_a_merge_stays() {
     assert!(ended.err.contains("Already written: "), "{ended:?}");
     assert!(ended.out.contains("restore:"), "{ended:?}");
     assert_eq!(std::fs::read(&first).unwrap(), b"A\nb\nc\nd\nE\n");
+}
+
+/// A dotfile of more than what is compared of other files (16 MiB) is backed up, replaced and recorded as before.
+#[test]
+fn a_large_dotfile_is_reconciled_as_before() {
+    let place = with_a_directory("large");
+    let line = format!("{}\n", "0123456789abcdef".repeat(4096));
+    let large = line.repeat((17 << 20) / line.len() + 1);
+    assert!(large.len() > 16 << 20);
+    let (live, source) = (
+        place.world.home().join("d/a"),
+        place.world.checkout().join("dotfiles/d/a"),
+    );
+    std::fs::write(&live, &large).unwrap();
+    let ended = place.ws(&["reconcile", "--record", "~/d/a", "--yes"], &[]);
+    assert!(ended.ok(), "{ended:?}");
+    assert!(std::fs::read(&source).unwrap() == large.as_bytes());
+    std::fs::write(&source, "one\n").unwrap();
+    let ended = place.ws(&["reconcile", "--apply", "~/d/a", "--yes"], &[]);
+    assert!(ended.ok(), "{ended:?}");
+    assert_eq!(std::fs::read(&live).unwrap(), b"one\n");
+    let backed_up = all_of(&place.dotfiles().join("backups"));
+    assert!(
+        backed_up
+            .values()
+            .any(|what| what.contains(&sha(large.as_bytes()))),
+        "{backed_up:?}"
+    );
 }
 
 /// A directory that an editor worked in and that cannot be listed may hold more than is known: it stays.

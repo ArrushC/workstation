@@ -599,19 +599,32 @@ fn what_is_kept_is_kept_somewhere_whatever_the_private_directory_is() {
 }
 
 /// The directory that a file is written by way of is on another file system than the file: no rename leads
-/// from there, so it is written beside it.
+/// from there, and beside the file nothing is written, not even for a moment, because mise may copy what lies
+/// there. The file stays as it is, and that is an error.
 #[test]
-fn a_file_on_another_file_system_is_written_beside_itself() {
+fn a_file_on_another_file_system_is_not_written_beside_itself() {
     let place = Place::new("two-systems");
     let Some(other) = elsewhere(&place.0) else {
         return;
     };
     let target = place.target();
-    for data in [OLD, NEW] {
-        let (dirs, before) = ([&*other.0, &other.0.join("kept")], fs::seen(&target).ok());
-        fs::atomic_write_by(dirs, &target, data, None, before).unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), data);
+    std::fs::write(&target, OLD).unwrap();
+    let (dirs, before) = ([&*other.0, &other.0.join("kept")], fs::seen(&target).ok());
+    // (A directory that nothing can be made in: what were written beside the file would fail otherwise.)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&place.0, std::fs::Permissions::from_mode(0o500)).unwrap();
     }
+    let ended = fs::atomic_write_by(dirs, &target, NEW, None, before);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&place.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let error = ended.expect_err("it was written all the same");
+    assert_eq!(error.kind(), std::io::ErrorKind::CrossesDevices, "{error}");
+    assert_eq!(std::fs::read(&target).unwrap(), OLD);
     for dir in [&place.0, &other.0] {
         assert_eq!(left_for(dir, NAME), Vec::<PathBuf>::new());
     }
