@@ -1578,6 +1578,19 @@ The last cell is the one way that is left. A rename needs the same file system, 
 
 Also tested: `kept` on another file system, missing, a file, a link, a dangling link, below a directory that is closed, and full. The first copy goes only when the second is whole; otherwise it stays, and the message names it. A state directory that lies inside what mise copies stops `ws reconcile` before it writes (new: it still lists).
 
+### What the design readers found that is left
+
+The first named 12 points, the second 16. What is not in this table is corrected, or was settled by the command, or is said elsewhere in this section.
+
+| | What happens | Severity | |
+|---|---|---|---|
+| e1 | A first write that fails for over a second, on a host that had nothing: nothing is lost, but the new file is kept, so the state counts as interrupted and everything refuses until a person decides | Low | For the owner: 1 to 2 lines to remove the new file there |
+| e2 | The look whether the state directory lies in what mise copies does not see everything: not on the first run, when that directory is not there yet (1 line); not for entries that are links. It takes no notice of an entry's `exclude`, so it can refuse without need. Only `ws reconcile` asks; `ws apply` and the hook put their backups there unasked, as before | Low, privacy | Deferred |
+| e3 | On Linux a rename can fail although both places have the same device number (bind mounts, project quotas, encryption). Then a write to the repository fails each time; the old file stays, and it is said | Low | Deferred, 1 to 3 lines |
+| e4 | A target that can never be compared (a link, over 16 MiB, unreadable) leaves one more kept copy at each write that fails | Low | Deferred; README says that nobody empties `kept` |
+| e5 | When the identity of a new temporary file cannot be asked, an empty one stays without a word | Very low | Deferred, 3 lines |
+| e6 | A note that was interrupted is said once, and not again | Low | README |
+
 ### What the two final reviews found
 
 Two more readers, one for replacement and recovery, one for commands, concurrency and compatibility. Both: to be merged after small corrections. Both then read the corrections, and what was corrected of those. **Their last word, both, on the source as it is on the branch: it can be merged, and there is no new fault.** They read and ran nothing.
