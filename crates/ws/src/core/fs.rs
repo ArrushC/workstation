@@ -290,6 +290,12 @@ pub fn atomic_write_if(
 /// known to have survived it: the same file, with the same bytes. Otherwise it may be the last whole
 /// copy, so it is kept, and the error says where and why. `was_there`: the caller has read the previous
 /// one, which can have gone before this looks for it.
+///
+/// `Ok(true)` says one of two things, and no more: the very file that was made was read at its place, with
+/// just these bytes; or the system said that the rename was done, and by now another file has the name (a
+/// later writer's), or what has it cannot be read. It does not say that it is there still. Where nothing is
+/// found, or that file with other bytes, it is an error. `put_back` asks for more: only the chosen bytes, read
+/// again at their place, are a success there.
 pub(crate) fn replace(
     [by, aside]: [&Path; 2],
     path: &Path,
@@ -319,6 +325,14 @@ pub(crate) fn replace(
     temp.file.take_if(|_| cfg!(unix) && is_gone(path));
     #[cfg(test)]
     cut_short::reached("to be looked at");
+    // (Something else may hold it a little longer: another process, or the system itself. Only what was renamed is
+    // waited for, only as long as nothing has the name, and for a second at most.)
+    let started = std::time::Instant::now();
+    while cfg!(unix) && ended.is_ok() && is_gone(path) && started.elapsed().as_secs() < 1 {
+        #[cfg(test)]
+        cut_short::WAITED.set(cut_short::WAITED.get() + 1);
+        std::thread::sleep(A_MOMENT);
+    }
     let now = seen(path, most);
     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
     let error = match ended {
