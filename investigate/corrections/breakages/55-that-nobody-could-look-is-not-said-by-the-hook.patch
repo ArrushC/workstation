@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index where_nobody_can_look_for_private_files_that_is_said
+--- a/crates/ws/src/dotfiles/hook.rs
++++ b/crates/ws/src/dotfiles/hook.rs
+@@ -211,7 +211,7 @@
+         (Err(why), Some(set)) => {
+             term::warn(&format!(
+                 "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \
+-                 here: a local edit that nothing else has a copy of would be lost, and private files may be deployed."
++                 here: a local edit that nothing else has a copy of would be lost."
+             ));
+             0
+         }

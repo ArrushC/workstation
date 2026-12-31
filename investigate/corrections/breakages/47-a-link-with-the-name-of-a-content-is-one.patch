@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index a_clean_up_removes_only_what_is_its_own
+--- a/crates/ws/src/dotfiles/store.rs
++++ b/crates/ws/src/dotfiles/store.rs
+@@ -474,7 +474,8 @@
+             let name = entry.file_name();
+             let name = name.to_string_lossy();
+             let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+-            is_file && is_sha(&name) && !live.contains(name.as_ref())
++            let _ = is_file;
++            is_sha(&name) && !live.contains(name.as_ref())
+         });
+         if unused.is_empty() || self.damaged_kept() {
+             return;

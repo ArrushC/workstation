@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_clean_up_removes_only_what_is_its_own
+--- a/crates/ws/src/dotfiles/backup.rs
++++ b/crates/ws/src/dotfiles/backup.rs
+@@ -344,7 +344,7 @@
+ /// somebody else's, nothing is removed.
+ fn prune(base: &Path, keep: usize) {
+     let mut sets = set_dirs(base);
+-    sets.retain(|set| !set.is_symlink() && set.file_name().is_some_and(is_set));
++    sets.retain(|set| !set.is_symlink());
+     if sets.len() > keep && base.ancestors().take(2).any(Path::is_symlink) {
+         term::warn("old backups are not cleaned up: a link leads to their directory");
+     } else if sets.len() > keep {

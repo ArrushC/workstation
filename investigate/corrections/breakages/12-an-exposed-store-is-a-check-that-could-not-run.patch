@@ -1,21 +1,21 @@
 # noticed-by: interrupted_index what_an_apply_overwrites_is_asked_about_where_no_copy_may_be_kept
 --- a/crates/ws/src/dotfiles/apply.rs
 +++ b/crates/ws/src/dotfiles/apply.rs
-@@ -438,6 +438,9 @@
+@@ -446,6 +446,9 @@
      if let Some(error) = model.errors.first() {
          return Err(Problem::CouldntRun(error.clone()));
      }
-+    if let Some(why) = super::reconcile::exposed(&store, &model) {
++    if let Some(why) = reconcile::exposed(&store, &model) {
 +        return Err(Problem::CouldntRun(why));
 +    }
-     let checked = model.items.len();
-     let seen = model.items.iter().flat_map(|it| it.seen.clone());
-     let seen = seen.collect();
-@@ -481,7 +484,7 @@
+     let checked = model.checked(": no local edit would be overwritten");
+     let seen = model.items.iter().flat_map(|it| it.seen.clone()).collect();
+     let mut risky = Vec::new();
+@@ -488,7 +491,7 @@
          no_root,
          store_root: store.root().to_path_buf(),
          // (Asked last: to render takes a while, and the copies come next.)
--        exposed: super::reconcile::exposed(&store, &model),
+-        exposed: reconcile::exposed(&store, &model),
 +        exposed: None,
          unseen,
      })

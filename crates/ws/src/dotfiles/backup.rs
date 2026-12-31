@@ -9,14 +9,15 @@
 //! A set is created on first use and claimed by creating its directory, which fails if the
 //! name is taken: two processes in the same second never share one. The copies are of files
 //! such as `~/.ssh/config`, so directories are 0700 and files 0600; the manifest records the
-//! original's mode, which a restore puts back. The fifty newest sets are kept.
+//! original's mode, which a restore puts back. The fifty newest sets are kept. What is no set (by
+//! its name), or is a link, is never removed, and nothing is where `backups` itself is a link.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use crate::core::fs::{self, PRIVATE};
-use crate::core::time;
+use crate::core::{term, time};
 
 pub const KEEP: usize = 50;
 /// Why the pre-apply snapshot kept a file: it changed since the last deploy,
@@ -331,10 +332,22 @@ pub fn restore_hint(backup: &str, original: &str, mode: &str) -> String {
     hint
 }
 
-/// Keep the `keep` newest sets (their names sort by time) and remove the rest.
+/// Whether `name` is that of a set: the time it was made at, and why.
+pub(crate) fn is_set(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    let time = chrono::NaiveDateTime::parse_and_remainder(&name, "%Y%m%d-%H%M%S");
+    time.is_ok_and(|(_, reason)| reason.starts_with('-'))
+}
+
+/// Keep the `keep` newest sets (their names sort by time) and remove the rest. What has another name is no
+/// set, nor is a link; and where the directory, or the store that it is in, is a link, which may lead to what is
+/// somebody else's, nothing is removed.
 fn prune(base: &Path, keep: usize) {
     let mut sets = set_dirs(base);
-    if sets.len() > keep {
+    sets.retain(|set| !set.is_symlink() && set.file_name().is_some_and(is_set));
+    if sets.len() > keep && base.ancestors().take(2).any(Path::is_symlink) {
+        term::warn("old backups are not cleaned up: a link leads to their directory");
+    } else if sets.len() > keep {
         sets.truncate(sets.len() - keep);
         for old in sets {
             let _ = std::fs::remove_dir_all(old);

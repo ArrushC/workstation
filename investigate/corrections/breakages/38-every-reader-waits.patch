@@ -1,0 +1,12 @@
+# noticed-by: interrupted a_registry_that_was_never_there_or_was_removed_is_not_waited_for
+--- a/crates/ws/src/workspace/registry.rs
++++ b/crates/ws/src/workspace/registry.rs
+@@ -266,7 +266,7 @@
+ /// that is away, that is such an error too: nobody can tell what is in it.
+ pub fn look(file: &Path) -> Result<Found, String> {
+     let state = file.parent().unwrap_or(Path::new(""));
+-    let is_none_yet = || fs::is_gone(&state.join(lock::NAME)) && !fs::leads_nowhere(state);
++    let is_none_yet = || false;
+     let seen = match look_once(file) {
+         Err(_) | Ok((Found::Absent, _)) if !is_none_yet() => {
+             look_once(&lock::establish(state)?.lock()?.registry())

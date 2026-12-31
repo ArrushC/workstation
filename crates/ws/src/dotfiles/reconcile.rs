@@ -28,7 +28,7 @@ use super::backup::{self, BackupSet};
 use super::diffs::{self, Paint};
 use super::hook::snapshot_words;
 use super::model::{self, Class, Item, Load, Model};
-use super::store::{self, Store};
+use super::store::{self, Store, is_sha};
 use crate::core::{fs, paths, process, term};
 use crate::ui;
 
@@ -721,12 +721,9 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     }
     // (Read whole, however large it is: so was the copy. What mise writes is looked at below.)
     let seen = |w: &Write| {
-        let why = |error| {
-            format!(
-                "{} cannot be compared with what is in the backup ({error}).",
-                tilde(&w.path)
-            )
-        };
+        let path = tilde(&w.path);
+        let why =
+            |error| format!("{path} cannot be compared with what is in the backup ({error}).");
         fs::seen_at_last(&w.path, u64::MAX).map_err(why)
     };
     let before: Result<Vec<_>, _> = p.writes.iter().map(seen).collect();
@@ -1291,6 +1288,36 @@ pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
         "ws would keep copies of private files in what mise manages or git has, or may: {why}. Have its state \
          directory elsewhere (WS_STATE_DIR), and look at what is in this one by now"
     ))
+}
+
+/// Whether mise would deploy a copy of a private file, going by what was `seen` (of each item the live file, then the
+/// source), which is said with what does not happen then (`so`). A `ws` before 0.3.1 kept its state wherever it was told
+/// to, also in the source of an entry. The copies are known by their names, as the state directory may be another one by
+/// now: a file in a directory with the name of a backup set, or a stored content, whose name is the digest of what it holds
+/// (or `.<digest>.ws-tmp-…`, where its writing was ended).
+pub(crate) fn discloses(seen: &[(PathBuf, fs::Fingerprint)], so: &str) -> bool {
+    let repo = paths::repo().unwrap_or_default();
+    let is_copy = |(path, was): &&(PathBuf, fs::Fingerprint)| {
+        // (None: it is not in the repo.)
+        let Some((digest, _)) = was else { return false };
+        // (What the checkout itself lies in says nothing.)
+        let path = path.strip_prefix(&repo).unwrap_or(path);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let (begun, _) = name.split_once(".ws-tmp-").unwrap_or_default();
+        let mut dirs = path.ancestors().skip(1).filter_map(Path::file_name);
+        name == digest.as_str() || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
+    };
+    let Some((copy, _)) = seen.iter().skip(1).step_by(2).find(is_copy) else {
+        return false;
+    };
+    let copy = copy.display();
+    term::fail(&format!(
+        "{so}: mise would deploy what looks like private files that an older ws kept a copy of: {copy}. Nothing was \
+         moved or deleted. Move the directories with such copies (`backups`, `blobs`, or all of that state directory) to \
+         a private place that is neither managed nor in the checkout, have WS_STATE_DIR name another one if ws still \
+         uses it, see what git has of them and what was deployed, and run this again. (No variable changes that.)"
+    ));
+    true
 }
 
 /// What mise manages now, where copies may be kept in the store; or why that is not so, or cannot be told. It is asked

@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index nor_are_those_that_a_link_led_there_or_beside_a_local_edit
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -320,7 +320,7 @@
+         return last_look(false, &found.seen);
+     }
+     // (What would be disclosed is not shown, asked about or copied first.)
+-    if reconcile::discloses(&found.seen, "nothing applied") || !confirm(&found.risky, &home) {
++    if !confirm(&found.risky, &home) {
+         return Decision::Stop;
+     }
+     // The answer covers what was shown. Check again, and back the files up here, so a

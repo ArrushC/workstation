@@ -1,0 +1,15 @@
+# noticed-by: interrupted while_a_writer_does_not_end_no_project_is_taken_for_a_word
+--- a/crates/ws/src/workspace/registry.rs
++++ b/crates/ws/src/workspace/registry.rs
+@@ -269,7 +269,10 @@
+     let is_none_yet = || fs::is_gone(&state.join(lock::NAME)) && !fs::leads_nowhere(state);
+     let seen = match look_once(file) {
+         Err(_) | Ok((Found::Absent, _)) if !is_none_yet() => {
+-            look_once(&lock::establish(state)?.lock()?.registry())
++            match lock::establish(state).and_then(|it| it.lock()) {
++                Ok(guard) => look_once(&guard.registry()),
++                Err(_) => look_once(file),
++            }
+         }
+         seen => seen,
+     };

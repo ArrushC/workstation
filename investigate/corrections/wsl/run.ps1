@@ -6,7 +6,8 @@ anywhere else. -Programs: a directory with the Linux builds of ws and of the sta
 param(
     [Parameter(Mandatory = $true)][string]$Programs,
     [Parameter(Mandatory = $true)][string]$Inside,
-    [Parameter(Mandatory = $true)][string]$Probe
+    [Parameter(Mandatory = $true)][string]$Probe,
+    [Parameter(Mandatory = $true)][string]$Window
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,11 @@ foreach ($version in 2, 1) {
         "    $($dir.Name): $($all -join ', ')"
     }
     Invoke-Wsl @('-d', $name, '-e', '/bin/sh', (Get-Linux $Inside), (Get-Linux $world), (Get-Linux $Programs))
+    if ($script:code -ne 0) { $failed++ }
+    '== a registry that is being replaced'
+    $other = Join-Path $env:RUNNER_TEMP "ws-window-$version"
+    [void][IO.Directory]::CreateDirectory($other)
+    Invoke-Wsl @('-d', $name, '-e', '/bin/sh', (Get-Linux $Window), (Get-Linux $other), (Get-Linux $Programs), '/root/window', "$version")
     if ($script:code -ne 0) { $failed++ }
     # (The same from the side of Windows: nothing of ws has come into the directory, or into the checkout.)
     $stray = @(Get-ChildItem -Recurse -Force -File -LiteralPath (Join-Path $world 'home') | Where-Object { $_.Name -ne 'a' -and $_.Name -ne 'config.toml' })

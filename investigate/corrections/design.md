@@ -165,3 +165,30 @@ before it ran:
 - `stage` compares the program with the pull request's first (`candidate`), so this run is about the same program.
 - No other job runs. So nothing is rehearsed or kept a second time: the files that are proposed for the measurement
   stay those of the eleventh commit's run.
+
+**What the twelfth commit showed.** As expected: the 36 breakages noticed, each by every test that is named for it.
+
+**Thirteenth commit** (all jobs): the program with the owner's final corrections (the instruction of 2026-12-31), which is
+the pull request's (`candidate`). Written before it ran:
+
+- `shown` and `whole`: every test passes. New in `tests.txt` are 16 tests of the last corrections that run on Windows, two
+  of which put junctions and both kinds of symbolic links where the clean-ups look. (A home whose path is not valid
+  text is tried on Linux alone: here a test cannot make such a directory.)
+- `breakages`: each of the 64 is noticed by every test that its patch names. 5, 12 and 13 are made anew, as their text has
+  changed; 37 to 64 are new.
+- `wsl`, `inside.sh` and `probe.sh`: as in the eleventh commit.
+- `wsl`, `window.sh`, which is new. A program takes the registry's lock and replaces the registry as `ws` does, and stays
+  right after the rename for three seconds, twice as long as was waited for before the correction. Meanwhile `ws` is asked
+  for `omega`, which only the registry knows, where `omega-two` is found without it.
+  - WSL 2, disk of Windows: another process finds no registry meanwhile. The program before the correction (built from
+    `0efe0daf`) takes `omega-two`, at least once of the three times: it opens it, or leaves it the note. The corrected one
+    takes `omega` each time, after it has waited.
+  - WSL 2 on WSL's own disk, and WSL 1 on both: the registry is found all the time, and both programs take `omega`.
+  - Held for twelve seconds, longer than the lock is waited for: the corrected program ends with an error that names the
+    lock, and neither opens nor writes anything.
+  - Two `ws` at once for 20 seconds, one that writes and one that looks for `omega`: the corrected one never takes the
+    other project and never refuses. How often the program before takes it is not foretold: the moment is short.
+  - Where there never was a registry both programs take the same time. Where one was removed and the lock file is still
+    there, the corrected one takes a lock, which I expect to be under 10 ms more on the disk of Windows.
+- `endpoint`: as in the eleventh commit, with this program. The three files that it keeps, with their sums, replace those of
+  run 52942860462 as what is proposed for the measurement. Nothing of it runs on anybody's PC.

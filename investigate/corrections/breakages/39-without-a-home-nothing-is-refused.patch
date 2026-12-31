@@ -1,0 +1,11 @@
+# noticed-by: interrupted_index nothing_goes_ahead_where_no_home_is_known
+--- a/crates/ws/src/dotfiles/store.rs
++++ b/crates/ws/src/dotfiles/store.rs
+@@ -122,6 +122,7 @@
+     });
+     match is_open {
+         Ok(false) => return false,
++        Err(_) if std::env::var_os("HOME").is_none() => return false,
+         Ok(true) => {}
+         Err(error) => term::warn(&format!("{error:#}")),
+     }

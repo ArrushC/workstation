@@ -1,0 +1,13 @@
+# noticed-by: interrupted while_a_writer_replaces_the_registry_a_word_names_no_other_project
+--- a/crates/ws/src/workspace/registry.rs
++++ b/crates/ws/src/workspace/registry.rs
+@@ -269,7 +269,8 @@
+     let is_none_yet = || fs::is_gone(&state.join(lock::NAME)) && !fs::leads_nowhere(state);
+     let seen = match look_once(file) {
+         Err(_) | Ok((Found::Absent, _)) if !is_none_yet() => {
+-            look_once(&lock::establish(state)?.lock()?.registry())
++            std::thread::sleep(std::time::Duration::from_millis(1500));
++            look_once(file)
+         }
+         seen => seen,
+     };

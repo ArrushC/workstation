@@ -43,6 +43,15 @@
 //! ahead with a warning, as it does past a backup that fails. It never stands in for the
 //! answer to the question: an apply that would overwrite a local edit still asks.
 //!
+//! No variable is the way past what `last_look` finds right before mise is started: an index
+//! whose replacement was interrupted, a home that is not known or whose path is not UTF-8 (mise
+//! would work with another directory), or copies of private files that an older ws kept where mise
+//! would deploy them. (Where the check could not run, nobody looked for those, which is said.)
+//!
+//! What lies between the marks of a block that mise edits into a file is not compared: an edit
+//! there is lost. Where such a block differs, "no local edit would be overwritten" is not said
+//! without that. (The question and the backup are of whole files, and do not name such blocks.)
+//!
 //! Exit status: 1 for every stop or refusal; otherwise mise's own. (3, "stop the apply", is
 //! the hook's code, for mise. This command never produces it itself.)
 
@@ -57,6 +66,7 @@ use serde_json::Value;
 use super::backup::{BackupSet, LOCAL_EDIT};
 use super::diffs::{self, Paint};
 use super::model::{self, Item};
+use super::reconcile;
 use super::store::{self, Store};
 use crate::core::{fs, paths, process, term};
 
@@ -263,8 +273,8 @@ enum Problem {
 struct Found {
     /// The live files the apply would lose, each with why.
     risky: Vec<(Item, &'static str)>,
-    /// How many managed files were looked at.
-    checked: usize,
+    /// How many managed files were looked at, and that none of them is at risk, in words.
+    checked: String,
     /// Every one of them, here and in the repo, as it was read.
     seen: Vec<(PathBuf, fs::Fingerprint)>,
     /// mise named no config root though it listed files: that one check could not run.
@@ -305,14 +315,12 @@ fn decide(refusal: Option<String>) -> Decision {
         );
     }
     if found.risky.is_empty() {
-        out(&format!(
-            "wsa: checked {} managed file(s): no local edit would be overwritten",
-            found.checked
-        ));
+        out(&format!("wsa: checked {}", found.checked));
         // The pre-dotfiles hook looks again as mise applies, and backs up what it finds.
         return last_look(false, &found.seen);
     }
-    if !confirm(&found.risky, &home) {
+    // (What would be disclosed is not shown, asked about or copied first.)
+    if reconcile::discloses(&found.seen, "nothing applied") || !confirm(&found.risky, &home) {
         return Decision::Stop;
     }
     // The answer covers what was shown. Check again, and back the files up here, so a
@@ -380,18 +388,18 @@ fn decide(refusal: Option<String>) -> Decision {
     }
 }
 
-/// Right before mise is started: nothing is applied while the baseline index is interrupted, or if a file
-/// is not as it was `seen` (none is given where the check could not run). Since the check read them it had
-/// templates rendered, and what a person saved then may be in no copy.
+/// Right before mise is started: nothing is applied while the baseline index is interrupted, where a copy
+/// of a private file would be deployed, or if a file is not as it was `seen` (none is given where the check
+/// could not run). Since the check read them it had templates rendered, and what a person saved then may be
+/// in no copy.
 fn last_look(backed_up: bool, seen: &[(PathBuf, fs::Fingerprint)]) -> Decision {
-    if store::refuses("nothing applied") {
+    if store::refuses("nothing applied") || reconcile::discloses(seen, "nothing applied") {
         return Decision::Stop;
     }
     if let Some((path, _)) = seen.iter().find(|it| !fs::is_as_seen(it)) {
-        let path = path.display();
+        let (path, saved) = (path.display(), fs::SAVED);
         err(&format!(
-            "wsa: nothing applied: {path}: {}. Run it again.",
-            fs::SAVED
+            "wsa: nothing applied: {path}: {saved}. Run it again."
         ));
         return Decision::Stop;
     }
@@ -402,7 +410,7 @@ fn couldnt_run(why: &str, no_backup: bool) -> Decision {
     if no_backup {
         warn(&format!(
             "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so applying without it: a \
-             local edit the apply overwrites may not be recoverable."
+             local edit the apply overwrites may not be recoverable, and private files may be deployed."
         ));
         return last_look(false, &[]);
     }
@@ -438,9 +446,8 @@ fn check(home: &Path) -> Result<Found, Problem> {
     if let Some(error) = model.errors.first() {
         return Err(Problem::CouldntRun(error.clone()));
     }
-    let checked = model.items.len();
-    let seen = model.items.iter().flat_map(|it| it.seen.clone());
-    let seen = seen.collect();
+    let checked = model.checked(": no local edit would be overwritten");
+    let seen = model.items.iter().flat_map(|it| it.seen.clone()).collect();
     let mut risky = Vec::new();
     let mut unseen = BTreeMap::new();
     for mut item in std::mem::take(&mut model.items) {
@@ -481,7 +488,7 @@ fn check(home: &Path) -> Result<Found, Problem> {
         no_root,
         store_root: store.root().to_path_buf(),
         // (Asked last: to render takes a while, and the copies come next.)
-        exposed: super::reconcile::exposed(&store, &model),
+        exposed: reconcile::exposed(&store, &model),
         unseen,
     })
 }

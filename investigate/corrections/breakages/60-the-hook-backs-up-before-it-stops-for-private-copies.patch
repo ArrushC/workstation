@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index nor_are_those_that_a_link_led_there_or_beside_a_local_edit
+--- a/crates/ws/src/dotfiles/hook.rs
++++ b/crates/ws/src/dotfiles/hook.rs
+@@ -288,7 +288,7 @@
+         saved: None,
+         failed: None,
+     };
+-    if is_backed_up || found.discloses {
++    if is_backed_up {
+         return Ok(found);
+     }
+     if let Some(why) = reconcile::exposed(&store, &model).filter(|_| !at_risk.is_empty()) {

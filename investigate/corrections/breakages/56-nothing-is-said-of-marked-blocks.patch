@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index that_marked_blocks_are_not_checked_is_said_where_one_differs
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -244,7 +244,7 @@
+         let files = self.items.len();
+         // (mise says "missing" of a line, and of a block that is not in the file: nothing is lost there.)
+         let differs = self.edits.iter().any(|edit| edit["state"] != "missing");
+-        let but = if differs { MARKED } else { "" };
++        let but = if differs && false { MARKED } else { "" };
+         format!("{files} managed file(s){said}{but}")
+     }
+ 

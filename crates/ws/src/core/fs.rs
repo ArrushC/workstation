@@ -1031,7 +1031,7 @@ mod tests {
         for (entries, kind) in CUTS {
             let (looked, recorded) = cut_short::listing(&dir, entries, kind, || {
                 let record = registry::record_at(&file, "s", "/p", "now", &|_| Ok(()), &mut |_| {});
-                (registry::look(&file, "nothing was opened").is_err(), record)
+                (registry::look(&file).is_err(), record)
             });
             assert!(looked, "{entries}, {kind}: it was taken for absent");
             let said = recorded.expect_err("a new one was begun");

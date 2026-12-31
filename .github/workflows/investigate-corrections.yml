@@ -158,9 +158,25 @@ jobs:
           find . -type f
           cp "$(find . -type f -name ws)" "$RUNNER_TEMP/linux/ws-0.3.0"
           ls -l "$RUNNER_TEMP/linux"
+      # (The pull request's last program before the correction of the window: its commit is on the pull request's branch.)
+      - name: The program that holds the registry, and ws as it was before
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          BEFORE: 0efe0dafbe5e4de07cc293e24e5d773f19510da9
+        run: |
+          target=x86_64-unknown-linux-musl
+          rustc --edition 2024 -O --target "$target" -C linker=rust-lld -o "$RUNNER_TEMP/linux/holder" investigate/corrections/wsl/holder.rs
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p "$RUNNER_TEMP/before"
+          git archive "$BEFORE" .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml | tar -x -C "$RUNNER_TEMP/before"
+          cd "$RUNNER_TEMP/before"
+          WS_BUILD_COMMIT="${BEFORE::12}" cargo build --release --locked -p ws --bin ws --target "$target"
+          cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-before"
+          ls -l "$RUNNER_TEMP/linux"
       - name: In a WSL distribution of its own
         shell: pwsh
-        run: investigate/corrections/wsl/run.ps1 -Programs "$env:RUNNER_TEMP\linux" -Inside investigate/corrections/wsl/inside.sh -Probe investigate/corrections/wsl/probe.sh
+        run: investigate/corrections/wsl/run.ps1 -Programs "$env:RUNNER_TEMP\linux" -Inside investigate/corrections/wsl/inside.sh -Probe investigate/corrections/wsl/probe.sh -Window investigate/corrections/wsl/window.sh
 
   # The script with which the endpoint protection of a PC would be measured, tried here, where there is
   # none to speak of: that it does what it says, stops where it has to, and cleans up only after itself.

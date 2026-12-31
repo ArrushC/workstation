@@ -567,16 +567,17 @@ fn an_apply_stops_where_its_check_says_nothing_and_where_the_index_goes_later() 
     }
 }
 
-/// Beside a damaged index each variable does what it did: one passes the hook by without a word, and
-/// the other lets the apply go ahead after a backup.
+/// Beside a damaged index each variable does what it did: with one nothing is backed up, and
+/// the other lets the apply go ahead after a backup. (That it is damaged is said by both.)
 #[test]
 fn beside_a_damaged_index_the_two_variables_are_as_before() {
     let place = edited("damaged");
     std::fs::write(place.index(), b"{").unwrap();
     for more in [OVERRIDES[1], OVERRIDES[3]] {
         let ended = place.ws(&["baseline", "snapshot"], more);
-        let said = (ended.code, ended.out.as_str(), ended.err.as_str());
-        assert_eq!(said, (Some(0), "", ""), "{more:?}");
+        let said = (ended.code, ended.out.as_str(), ended.err.lines().count());
+        assert_eq!(said, (Some(0), "", 1), "{more:?}: {ended:?}");
+        assert!(ended.err.contains("can't be used"), "{more:?}: {ended:?}");
     }
     for more in [OVERRIDES[0], OVERRIDES[2]] {
         let ended = place.ws(&["baseline", "snapshot"], more);
@@ -1401,7 +1402,12 @@ fn a_link_in_the_state_directory_into_what_mise_manages_gets_no_copy() {
                     (&["reconcile", "--apply", "~/.rc", "--yes"], 1),
                 ] {
                     let ended = place.ws(args, &[]);
-                    let is_said = ended.err.contains("would keep copies of private files");
+                    // (Those that are there already would be deployed: that comes first.)
+                    let is_said = ended.err.contains("would keep copies of private files")
+                        || code == 3
+                            && ended
+                                .err
+                                .contains("mise would deploy what looks like private");
                     if ended.code != Some(code) || !is_said || place.everything() != before {
                         println!("{case}: {args:?}: {:?} {}", ended.code, ended.err);
                         wrong.push(format!("{case}: {}", args.join(" ")));
@@ -3615,12 +3621,13 @@ fn an_index_that_cannot_be_read_stops_a_change() {
 }
 
 /// Without a home (its variable is missing or empty, or, on Unix, no text), and a state directory that is
-/// named by a variable: an interrupted index stops a change all the same. A whole one, and none yet, stop nothing.
+/// named by a variable: nobody can tell which directory mise would work with. Nothing goes ahead, whatever the
+/// index is and whatever is set.
 #[test]
-fn an_interrupted_index_stops_a_change_where_no_home_is_known() {
+fn nothing_goes_ahead_where_no_home_is_known() {
     let hook = ["baseline", "snapshot"];
     let mut wrong = Vec::new();
-    for (index, code) in [("interrupted", 3), ("whole", 0), ("none yet", 0)] {
+    for index in ["interrupted", "whole", "none yet"] {
         let place = edited(&format!("no-home-{}", index.replace(' ', "-")));
         match index {
             "interrupted" => drop(place.interrupt()),
@@ -3645,7 +3652,7 @@ fn an_interrupted_index_stops_a_change_where_no_home_is_known() {
                 let mut command = place.command(&hook, set);
                 command.env("HOME", &home).env("USERPROFILE", &home);
                 let ended = left::start(command, "").finish();
-                if ended.code != Some(code) {
+                if ended.code != Some(3) {
                     println!(
                         "{index}, {home:?}, {set:?}: {:?} {:?}",
                         ended.code, ended.err
@@ -3962,4 +3969,594 @@ fn a_directory_of_the_index_behind_a_link_of_the_other_kind_hides_nothing() {
     }
     assert_eq!(place.changes_by_mise(), Vec::<String>::new());
     assert_eq!((all_of(&place.world.home()), all_of(&real)), before);
+}
+
+// --- what the owner asked for after the last review ----------------------------------------------
+
+/// What a private file held that an older `ws` made copies of.
+const SECRET: &str = "synthetic private content, line 1\nline 2\n";
+
+/// The kinds of copies that a store has of private files, below `state`: a backup set, a stored content, and one whose
+/// writing was ended halfway. (What a person made of a conflict is kept from 0.3.1 on, and never in what mise manages.)
+fn private_copies(state: &Path, kinds: &[&str]) -> Vec<PathBuf> {
+    let store = state.join("dotfiles");
+    let mut made = Vec::new();
+    for kind in kinds {
+        let at = match *kind {
+            "backups" => store.join("backups/20260101-000000-pre-apply/home/.ssh/config"),
+            "unfinished" => store.join(format!("blobs/.{}.ws-tmp-4711", sha(b"the whole of it"))),
+            _ => store.join("blobs").join(sha(SECRET.as_bytes())),
+        };
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, SECRET).unwrap();
+        made.push(at);
+    }
+    made
+}
+
+/// `agreed`, with a directory that mise copies whole (`~/d`) and in which nothing differs either.
+fn agreed_with_a_directory(case: &str) -> Place {
+    let place = agreed(case);
+    let world = &place.world;
+    for at in ["home/d/a", "home/.config/mise/dotfiles/d/a"] {
+        world.write(at, "a\n");
+    }
+    let said = std::fs::read(world.root.join("fake/status.json")).unwrap();
+    let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+    let source = world.checkout().join("dotfiles").join("d");
+    let config = world.checkout().join("config.toml");
+    said["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "target": "~/d", "source": source, "mode": "copy", "state": "differs",
+            "origin": {"config": config, "config_root": world.home(), "source": source},
+        }));
+    world.write("fake/status.json", &said.to_string());
+    place
+}
+
+/// A `ws` before 0.3.1 has put copies of private files in a directory that mise deploys from: its state directory was
+/// there. Nothing else is at risk, so nothing is asked. No apply goes ahead, whatever is set, by `ws apply` or past the
+/// hook before any other: they would be deployed. Also where `ws` keeps its state somewhere else by now. Nothing is
+/// moved or removed, and it is said where they are and what to do, but not what is in them. Once they are elsewhere
+/// all goes on.
+#[test]
+fn copies_of_private_files_that_an_older_ws_left_are_not_deployed() {
+    let mut wrong = Vec::new();
+    for kinds in [["backups"], ["blobs"], ["unfinished"]] {
+        for is_still_there in [true, false] {
+            let case = format!("left-{}-{is_still_there}", kinds[0]);
+            let place = agreed_with_a_directory(&case);
+            let source = place.world.checkout().join("dotfiles/d");
+            let old = source.join("ws").join("state");
+            let copies = private_copies(&old, &kinds);
+            let set = [("WS_STATE_DIR", old.to_str().unwrap())];
+            let set = if is_still_there { &set[..] } else { &[] };
+            let before = all_of(&source);
+            for args in [&["apply"][..], &["baseline", "snapshot"]] {
+                for variables in OVERRIDES {
+                    let more: Vec<_> = set.iter().chain(variables).copied().collect();
+                    let ended = place.ws(args, &more);
+                    let code = if args[0] == "apply" { 1 } else { 3 };
+                    let is_said = ended.err.contains(&copies[0].display().to_string())
+                        && ended.err.contains("private")
+                        && ended.err.contains("WS_STATE_DIR");
+                    let is_shown = [&ended.out, &ended.err].map(|text| text.contains("synthetic"));
+                    let is_as_before = all_of(&source) == before;
+                    if ended.code != Some(code)
+                        || !is_said
+                        || is_shown != [false; 2]
+                        || !is_as_before
+                        || !place.changes_by_mise().is_empty()
+                    {
+                        wrong.push(format!("{case}: {args:?} {variables:?}: {ended:?}"));
+                    }
+                }
+            }
+            // What the message asks for: all of it somewhere private.
+            std::fs::rename(source.join("ws"), place.world.root.join("private")).unwrap();
+            for args in [&["baseline", "snapshot"][..], &["apply"]] {
+                let ended = place.ws(args, &[]);
+                assert!(ended.ok(), "{case}: {ended:?}");
+            }
+            assert_eq!(place.changes_by_mise().len(), 1, "{case}");
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// So also where only a part of the store was led there by a link, and has another name there; and where something is at
+/// risk: a yes to what is shown, or the word that all was backed up, is none to this. It is said before anything else:
+/// nothing is shown, asked or backed up first (each new set would push an old one out).
+#[test]
+fn nor_are_those_that_a_link_led_there_or_beside_a_local_edit() {
+    let mut wrong = Vec::new();
+    for part in ["backups", "blobs"] {
+        for variables in OVERRIDES {
+            let case = format!("led-{part}-{}", variables.len());
+            let place = agreed_with_a_directory(&case);
+            let source = place.world.checkout().join("dotfiles/d");
+            place.world.write("home/.rc", "one\nlocal\n");
+            place.mise_says("differs");
+            let mut said: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(place.world.root.join("fake/status.json")).unwrap(),
+            )
+            .unwrap();
+            said["files"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({
+                    "target": "~/d", "source": source, "mode": "copy", "state": "differs",
+                }));
+            place.world.write("fake/status.json", &said.to_string());
+            let elsewhere = place.world.root.join("elsewhere");
+            private_copies(&elsewhere, &[part]);
+            std::fs::rename(
+                elsewhere.join("dotfiles").join(part),
+                source.join("other-name"),
+            )
+            .unwrap();
+            let before = all_of(&source);
+            let ended = answered(&place, variables, "y\n");
+            let hook = place.ws(&["baseline", "snapshot"], variables);
+            let is_said = [&ended, &hook].map(|it| it.err.contains("other-name"));
+            let is_shown = ended.out.contains("local") || ended.out.contains("[y/N]");
+            let sets = place.dotfiles().join("backups");
+            if ended.ok()
+                || hook.code != Some(3)
+                || is_said != [true; 2]
+                || is_shown
+                || sets.exists()
+                || !place.changes_by_mise().is_empty()
+                || all_of(&source) != before
+            {
+                wrong.push(format!("{case}: {ended:?} {hook:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What only looks like one of them is a dotfile as any other, and what the entry excludes is not deployed: neither
+/// stops an apply. Nor does what was deployed from there before, once it is gone from the source.
+#[test]
+fn what_only_looks_like_a_copy_stops_nothing() {
+    let place = agreed_with_a_directory("looks-alike");
+    let hash = "0123456789abcdef".repeat(4);
+    let world = &place.world;
+    for path in [
+        // (A set of nobody's; a file with the name of one; a name that is no digest of what it holds, as docker
+        // names its contexts; a longer digest; a digest with something before or after it; other letters.)
+        "backups/2026/home/config".to_string(),
+        "backups/20260101/home/x".to_string(),
+        "20260101-000000-notes.txt".to_string(),
+        "20260101-000000/home/x".to_string(),
+        format!("contexts/meta/{hash}/meta.json"),
+        format!("cache/{hash}"),
+        format!("cache/{hash}{}", &hash[..32]),
+        format!("cache/v{hash}.json"),
+        format!("cache/.{hash}"),
+        format!("cache/.{hash}.part"),
+        format!("cache/.{hash}{}.ws-tmp-1", &hash[..32]),
+        "cache/.notes.ws-tmp-1".to_string(),
+        format!("cache/{}", "\u{e9}".repeat(40)),
+        "kept/config.merged".to_string(),
+    ] {
+        world.write(&format!("home/.config/mise/dotfiles/d/{path}"), "x\n");
+    }
+    let old = "20260101-000000-pre-apply/home/.ssh/config";
+    world.write(&format!("home/d/ws/dotfiles/backups/{old}"), SECRET);
+    for args in [&["baseline", "snapshot"][..], &["apply"]] {
+        let ended = place.ws(args, &[]);
+        assert!(ended.ok() && ended.err.is_empty(), "{args:?}: {ended:?}");
+    }
+    assert_eq!(place.changes_by_mise().len(), 1);
+    // (Excluded: mise leaves it where it is.)
+    private_copies(
+        &world.checkout().join("dotfiles/d/ws"),
+        &["backups", "blobs"],
+    );
+    let config =
+        "[dotfiles]\n\"~/d\" = { source = \"dotfiles/d\", mode = \"copy\", exclude = [\"ws\"] }\n";
+    world.write("home/.config/mise/config.toml", config);
+    let ended = place.ws(&["apply"], &[]);
+    assert!(ended.ok(), "{ended:?}");
+    assert_eq!(place.changes_by_mise().len(), 2);
+}
+
+/// `home`, moved to `to` (below the world's root), with what mise says of it. The commands get it by `at_home`.
+fn moved_home(place: &Place, to: &str) -> PathBuf {
+    let home = place.world.root.join(to);
+    std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+    std::fs::rename(place.world.home(), &home).unwrap();
+    let said = std::fs::read_to_string(place.world.root.join("fake/status.json")).unwrap();
+    let mut said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    for file in said["files"].as_array_mut().unwrap() {
+        let source = file["source"].as_str().unwrap();
+        let below = Path::new(source).strip_prefix(place.world.home()).unwrap();
+        let source = serde_json::json!(home.join(below));
+        file["source"] = source.clone();
+        file["origin"] = serde_json::json!({"config_root": home, "source": source});
+    }
+    place.world.write("fake/status.json", &said.to_string());
+    home
+}
+
+/// `ws` with that home, its checkout and a state directory of its own.
+fn at_home(place: &Place, home: &Path, args: &[&str]) -> std::process::Command {
+    let mut command = place.command(args, &[]);
+    command.env("HOME", home).env("USERPROFILE", home);
+    command.env("WS_REPO", home.join(".config").join("mise"));
+    command.env("WS_STATE_DIR", place.world.root.join("state-of-it"));
+    command.current_dir(home);
+    command
+}
+
+/// The checkout itself lies somewhere below a directory that is named like a backup set (another program's daily
+/// copies, say): that says nothing of what is in the checkout.
+#[test]
+fn a_checkout_below_a_directory_named_like_a_set_is_as_before() {
+    let place = agreed_with_a_directory("below-a-set");
+    let home = moved_home(&place, "20260101-000000-daily/home");
+    for args in [&["baseline", "snapshot"][..], &["apply"]] {
+        let ended = left::start(at_home(&place, &home, args), "").finish();
+        assert!(ended.ok() && ended.err.is_empty(), "{args:?}: {ended:?}");
+    }
+    assert_eq!(place.changes_by_mise().len(), 1);
+    // (What is in the checkout is looked at as ever.)
+    let source = home.join(".config/mise/dotfiles/d");
+    let copies = private_copies(&source.join("ws"), &["backups"]);
+    for args in [&["baseline", "snapshot"][..], &["apply"]] {
+        let ended = left::start(at_home(&place, &home, args), "").finish();
+        let is_said = ended.err.contains(&copies[0].display().to_string());
+        assert!(!ended.ok() && is_said, "{args:?}: {ended:?}");
+    }
+    assert_eq!(place.changes_by_mise().len(), 1);
+}
+
+/// The palette gives the home to other programs as text, which for a home whose path is not valid UTF-8 is another
+/// directory: nothing is picked from mise's answer, edited, run or handed to `cd`.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_palette_takes_no_other_directory_for_the_home() {
+    use std::os::unix::ffi::OsStringExt;
+    let rows: [(&[&str], &str); 5] = [
+        (&["Record changed file entries"], "y\n"),
+        (&["Edit a dotfile's source", "~/.rc"], ""),
+        (&["Edit this host's SSH hosts"], ""),
+        (&["Edit this host's settings"], ""),
+        (&["Go to the workstation checkout"], ""),
+    ];
+    let names = [
+        OsString::from_vec(b"h\xffme".to_vec()),
+        OsString::from("h\u{fffd}me"),
+    ];
+    let mut wrong = Vec::new();
+    for (n, (picks, typed)) in rows.into_iter().enumerate() {
+        for name in &names {
+            let is_text = name.to_str().is_some();
+            let place = agreed(&format!("palette-bytes-{n}-{is_text}"));
+            let root = &place.world.root;
+            for name in &names {
+                let home = root.join(name);
+                let checkout = home.join(".config").join("mise");
+                std::fs::create_dir_all(home.join(".ssh")).unwrap();
+                std::fs::create_dir_all(checkout.join("scripts/ws")).unwrap();
+                std::fs::write(checkout.join("config.toml"), "[dotfiles]\n").unwrap();
+                std::fs::write(checkout.join("scripts/ws/actions.toml"), CATALOGUE).unwrap();
+            }
+            place.world.person(picks, typed);
+            let listed = place.asked("dot status");
+            let ended = left::start(at_home(&place, &root.join(name), &[]), typed).finish();
+            let is_begun = place.asked("dot status") > listed
+                || !place.changes_by_mise().is_empty()
+                || root.join("fake/ws-test-editor.calls").exists()
+                || std::fs::read_to_string(root.join("out/ws-out"))
+                    .is_ok_and(|it| it.contains("cd"));
+            let is_said = ended.err.contains("not valid UTF-8");
+            if ended.ok() != is_text || is_begun != is_text || is_said == is_text {
+                wrong.push(format!("{name:?} {picks:?}: {ended:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// A home whose path is not valid UTF-8. mise makes text of the path that it is given: it would work with another
+/// directory, that of the converted name, which may have a checkout of its own. Nothing is begun, whatever is set, and
+/// no file is made, not even a lock.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_home_that_mise_would_take_for_another_directory_is_refused() {
+    use std::os::unix::ffi::OsStringExt;
+    let mut wrong = Vec::new();
+    let place = agreed("bytes");
+    let root = &place.world.root;
+    let home = root.join(OsString::from_vec(b"h\xffme".to_vec()));
+    let converted = root.join("h\u{fffd}me");
+    for dir in [&home, &converted] {
+        std::fs::create_dir_all(dir.join(".config/mise/dotfiles")).unwrap();
+        std::fs::write(dir.join(".config/mise/config.toml"), "[dotfiles]\n").unwrap();
+    }
+    std::fs::write(converted.join(".config/mise/dotfiles/rc"), "another's\n").unwrap();
+    let said = serde_json::json!({"files": [{
+        "target": "~/.rc", "source": converted.join(".config/mise/dotfiles/rc"), "mode": "copy", "state": "missing",
+        "origin": {"config_root": converted},
+    }], "edits": []});
+    place.world.write("fake/status.json", &said.to_string());
+    let (before, asked) = (all_of(&home), place.asked(""));
+    let commands: [(&[&str], i32); 12] = [
+        (&["apply"], 1),
+        (&["baseline", "snapshot"], 3),
+        (&["baseline", "record"], 0),
+        (&["reconcile", "--record", "~/.rc", "--yes"], 1),
+        (&["reconcile", "--apply", "~/.rc", "--yes"], 1),
+        (&["record"], 1),
+        (&["edit", "~/.rc"], 1),
+        (&["edit", "--help"], 2),
+        (&["update"], 2),
+        (&["status"], 2),
+        (&["diff"], 2),
+        (&["reconcile", "--list"], 1),
+    ];
+    for (n, (args, code)) in commands.into_iter().enumerate() {
+        for (m, variables) in OVERRIDES.into_iter().enumerate() {
+            let state = root.join(format!("state-{n}-{m}"));
+            let mut command = place.command(args, variables);
+            command.env("HOME", &home).env("WS_STATE_DIR", &state);
+            command.current_dir(&home);
+            let ended = left::start(command, "").finish();
+            let is_said = ended.err.contains("not valid UTF-8");
+            let is_made = state.exists() || all_of(&home) != before;
+            // (The stand-in for mise takes no such words: started, it panics.)
+            let is_started = place.asked("") != asked || ended.err.contains("panicked");
+            if ended.code != Some(code) || !is_said || is_made || is_started {
+                wrong.push(format!("{args:?} {variables:?}: {ended:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+    let mut command = place.command(&["apply"], &[]);
+    command.env("HOME", converted);
+    let ended = left::start(command, "").finish();
+    assert!(ended.ok(), "a home that is UTF-8 is as before: {ended:?}");
+}
+
+/// One that is valid UTF-8 is as before, whatever letters it has.
+#[test]
+fn a_home_with_other_letters_is_as_before() {
+    let place = agreed("letters");
+    let home = moved_home(&place, "h\u{f6}m\u{e9} \u{5bb6} \u{fffd}");
+    for args in [
+        &["baseline", "record"][..],
+        &["baseline", "snapshot"],
+        &["apply"],
+        &["record"],
+    ] {
+        let ended = left::start(at_home(&place, &home, args), "").finish();
+        assert!(ended.ok() && ended.err.is_empty(), "{args:?}: {ended:?}");
+    }
+    assert_eq!(place.changes_by_mise().len(), 2);
+}
+
+/// `ws` compares nothing between the lines that mark a block, and mise writes over what is there. mise says that such a
+/// block differs (2026.12.0: `block:<name>`, "differs"): then "no local edit" is not said without that. Of a line that
+/// is not in the file, and of a file without the block, it says "missing": nothing is lost there, and the words are as
+/// before; as they are where everything is applied.
+#[test]
+fn that_marked_blocks_are_not_checked_is_said_where_one_differs() {
+    let place = agreed("marked");
+    for state in ["missing", "applied", "differs"] {
+        let said = std::fs::read_to_string(place.world.root.join("fake/status.json")).unwrap();
+        let mut said: serde_json::Value = serde_json::from_str(&said).unwrap();
+        for edit in said["edits"].as_array_mut().unwrap() {
+            let is_block = edit["edit"].as_str().unwrap().starts_with("block");
+            let kind = if is_block { "block:mine" } else { "line:one" };
+            edit["edit"] = serde_json::json!(kind);
+            let state = if is_block { state } else { "missing" };
+            edit["state"] = serde_json::json!(state);
+        }
+        place.world.write("fake/status.json", &said.to_string());
+        let but = match state {
+            "differs" => ", but an edit inside a marked block is not looked for, and is lost",
+            _ => "",
+        };
+        let apply = place.ws(&["apply"], &[]);
+        let hook = place.ws(&["baseline", "snapshot"], &[]);
+        let said = "managed file(s): no local edit would be overwritten";
+        let first = format!("wsa: checked 5 {said}{but}");
+        assert_eq!(apply.out.lines().next(), Some(&*first), "{state}");
+        let said = "managed file(s) checked, no local edit the apply could overwrite";
+        let all = format!("ws: pre-apply backup: nothing to back up (5 {said}{but})\n");
+        assert_eq!(hook.out, all, "{state}");
+    }
+}
+
+/// The names of the backup sets that a test makes, oldest first; none is the newest.
+fn old_sets(how_many: usize) -> impl Iterator<Item = String> {
+    (0..how_many).map(|n| format!("20200101-00{:02}{:02}-pre-apply", n / 60, n % 60))
+}
+
+/// A directory outside, with what a person has there: unrelated files, a directory of the name of a set and files of
+/// the names of stored contents.
+fn of_a_person(at: &Path) -> BTreeMap<PathBuf, String> {
+    for name in old_sets(60) {
+        std::fs::create_dir_all(at.join(&name)).unwrap();
+        std::fs::write(at.join(name).join("sentinel"), "a person's\n").unwrap();
+    }
+    for name in ["notes.txt", "0-mine/deep/sentinel", &"ab".repeat(32)] {
+        let file = at.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "a person's\n").unwrap();
+    }
+    all_of(at)
+}
+
+/// The store's `backups` or `blobs`, or the store itself, is a link, a junction or another link of Windows to a
+/// directory that has other things in it: the clean-up removes nothing there, and says so. (The hook makes a set, with
+/// which there are more than are kept; and a changed file is recorded, after which the clean-up looks for contents that
+/// nothing names.)
+#[test]
+fn a_clean_up_removes_nothing_by_way_of_a_link() {
+    let mut wrong = Vec::new();
+    for (part, is_whole) in [
+        ("backups", false),
+        ("blobs", false),
+        ("backups", true),
+        ("blobs", true),
+    ] {
+        for (kind, make) in each_kind_of_link() {
+            if kind == "file" && cfg!(windows) {
+                continue; // (nothing is found behind that one, and nothing is written there)
+            }
+            let case = format!("clean-{part}-{is_whole}-{kind}");
+            let place = edited(&case);
+            let elsewhere = place.world.root.join("outside");
+            let (at, outside) = match is_whole {
+                true => (place.dotfiles(), elsewhere.join(part)),
+                false => (place.dotfiles().join(part), elsewhere.clone()),
+            };
+            if at.exists() {
+                std::fs::rename(&at, &elsewhere).unwrap();
+            }
+            let before = of_a_person(&outside);
+            if !make(&at, &elsewhere) {
+                continue;
+            }
+            let ended = if part == "backups" {
+                place.ws(&["baseline", "snapshot"], &[])
+            } else {
+                place
+                    .world
+                    .write("home/.config/mise/dotfiles/rc", "newer\n");
+                place.world.write("home/.rc", "newer\n");
+                place.ws(&["baseline", "record"], &[])
+            };
+            let after = all_of(&outside);
+            let gone = before.iter().filter(|(path, was)| {
+                let is_dir = was.starts_with("a directory");
+                let now = after.get(*path);
+                now != Some(*was) && !(is_dir && now.is_some())
+            });
+            let gone = gone.count();
+            let is_said = ended.err.contains("cleaned up") && ended.err.contains("link");
+            if !ended.ok() || gone > 0 || !is_said || after.len() <= before.len() {
+                wrong.push(format!("{case}: {gone} gone: {ended:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The directories are the store's own, and links lie in them (one leads nowhere), and what a person put there: those
+/// stay, with what they lead to. What is `ws`'s is cleaned up as ever: the newest fifty sets are kept, and of the stored
+/// contents those that a record names.
+#[test]
+fn a_clean_up_removes_only_what_is_its_own() {
+    let place = edited("clean-own");
+    let world = &place.world;
+    let outside = world.root.join("outside");
+    let person = of_a_person(&outside);
+    let (backups, blobs) = (
+        place.dotfiles().join("backups"),
+        place.dotfiles().join("blobs"),
+    );
+    for name in old_sets(55) {
+        std::fs::create_dir_all(backups.join(name).join("home")).unwrap();
+    }
+    world.write("state/dotfiles/backups/0-mine/sentinel", "a person's\n");
+    world.write("state/dotfiles/backups/00-mine.txt", "a person's\n");
+    let unused = blobs.join(sha(b"nothing names it"));
+    std::fs::write(&unused, "nothing names it").unwrap();
+    world.write("state/dotfiles/blobs/notes.txt", "a person's\n");
+    std::fs::create_dir(blobs.join("ef".repeat(32))).unwrap();
+    let mut stay = vec![
+        backups.join("0-mine/sentinel"),
+        backups.join("00-mine.txt"),
+        blobs.join("notes.txt"),
+        blobs.join("ef".repeat(32)),
+    ];
+    let set = backups.join("20190101-000000-pre-apply");
+    left::link_to_directory(&set, &outside.join("0-mine"));
+    stay.push(set);
+    for (at, to) in [
+        (backups.join("20190101-000001-pre-apply"), "not-there"),
+        (blobs.join("ab".repeat(32)), "notes.txt"),
+        (blobs.join("cd".repeat(32)), "not-there"),
+    ] {
+        if left::link(&at, &outside.join(to)) {
+            stay.push(at);
+        }
+    }
+    let hook = place.ws(&["baseline", "snapshot"], &[]);
+    assert!(hook.ok() && hook.err.is_empty(), "{hook:?}");
+    world.write("home/.config/mise/dotfiles/rc", "newer\n");
+    world.write("home/.rc", "newer\n");
+    let record = place.ws(&["baseline", "record"], &[]);
+    assert!(record.ok() && record.err.is_empty(), "{record:?}");
+    assert_eq!(all_of(&outside), person, "what a link leads to was touched");
+    let gone: Vec<_> = stay
+        .iter()
+        .filter(|path| path.symlink_metadata().is_err())
+        .collect();
+    assert!(gone.is_empty(), "removed: {gone:#?}");
+    let is_kept = |name: &String| backups.join(name).exists();
+    let kept: Vec<bool> = old_sets(55).map(|name| is_kept(&name)).collect();
+    // (Fifty with the new one.)
+    assert_eq!(kept.iter().filter(|is| **is).count(), 49, "{kept:?}");
+    assert!(!kept[..6].contains(&true), "not the oldest went: {kept:?}");
+    assert!(
+        !unused.exists(),
+        "a content that nothing names is still there"
+    );
+    assert!(blobs.join(sha(b"newer\n")).exists());
+}
+
+/// A directory with just the name of a backup set counts as one, whoever made it: what is in it may be private. An
+/// apply is refused, and it says which file; under another name, or excluded, it is a dotfile as any other.
+#[test]
+fn a_directory_with_the_name_of_a_backup_set_counts_as_one() {
+    let place = agreed_with_a_directory("named-alike");
+    let dir = place.world.checkout().join("dotfiles/d");
+    let (alike, other) = (dir.join("20260101-000000-notes"), dir.join("notes"));
+    std::fs::create_dir(&alike).unwrap();
+    std::fs::write(alike.join("x"), "x\n").unwrap();
+    for (args, code) in [(&["apply"][..], 1), (&["baseline", "snapshot"], 3)] {
+        let ended = place.ws(args, &[]);
+        let is_said = ended.err.contains(&alike.join("x").display().to_string());
+        assert!(ended.code == Some(code) && is_said, "{ended:?}");
+    }
+    std::fs::rename(alike, other).unwrap();
+    for args in [&["apply"][..], &["baseline", "snapshot"]] {
+        let ended = place.ws(args, &[]);
+        assert!(ended.ok() && ended.err.is_empty(), "{ended:?}");
+    }
+}
+
+/// Where mise does not say what it manages, nobody can tell whether private files would be deployed: the apply is
+/// stopped. Where a variable lets it go ahead all the same, that is said, with what may follow. (`WS_BACKED_UP=1` is
+/// `ws apply`'s word to the hook. To `ws apply` itself it says nothing.)
+#[test]
+fn where_nobody_can_look_for_private_files_that_is_said() {
+    let place = agreed("cannot-look");
+    place.world.write("fake/status.json", "{");
+    let hook = ["baseline", "snapshot"];
+    for (n, variables) in OVERRIDES.into_iter().enumerate() {
+        let ended = place.ws(&hook, variables);
+        let is_open = n > 0;
+        assert_eq!(ended.code, Some(if is_open { 0 } else { 3 }), "{ended:?}");
+        let is_said = ended.err.contains("private files may be deployed");
+        assert_eq!(is_said, is_open, "{variables:?}: {ended:?}");
+        // (The caller may have taken copies: that there is none is not said.)
+        let name = ["", "WS_BACKED_UP", "WS_NO_BACKUP", "WS_NO_BACKUP"][n];
+        let goes_on = "is set, so the apply goes ahead without a backup made here";
+        let is_named = ended.err.contains(&format!(" {name}=1 {goes_on}"));
+        assert_eq!(is_named, is_open, "{variables:?}: {ended:?}");
+        let ended = place.ws(&["apply"], variables);
+        let is_open = n > 1;
+        assert_eq!(ended.ok(), is_open, "{variables:?}: {ended:?}");
+        let is_said = ended.err.contains("private files may be deployed");
+        assert_eq!(is_said, is_open, "{variables:?}: {ended:?}");
+    }
 }

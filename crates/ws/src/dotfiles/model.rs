@@ -235,7 +235,19 @@ pub struct Model {
     pub status_ok: bool,
 }
 
+/// What is not said of a block that differs: nothing here compares what lies between the lines that mark one.
+const MARKED: &str = ", but an edit inside a marked block is not looked for, and is lost";
+
 impl Model {
+    /// How many files were looked at, with what is `said` of them, and what that is not said of.
+    pub fn checked(&self, said: &str) -> String {
+        let files = self.items.len();
+        // (mise says "missing" of a line, and of a block that is not in the file: nothing is lost there.)
+        let differs = self.edits.iter().any(|edit| edit["state"] != "missing");
+        let but = if differs { MARKED } else { "" };
+        format!("{files} managed file(s){said}{but}")
+    }
+
     /// The items that are not in sync.
     pub fn pending(&self) -> Vec<&Item> {
         self.items

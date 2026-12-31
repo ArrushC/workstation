@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_clean_up_removes_nothing_by_way_of_a_link
+--- a/crates/ws/src/dotfiles/store.rs
++++ b/crates/ws/src/dotfiles/store.rs
+@@ -480,7 +480,7 @@
+             return;
+         }
+         let why = match fs::left_beside(&self.index_path).as_deref() {
+-            _ if self.root.is_symlink() || dir.is_symlink() => "a link leads to them".to_string(),
++            _ if dir.is_symlink() => "a link leads to them".to_string(),
+             Ok([]) => {
+                 for entry in unused {
+                     let _ = std::fs::remove_file(entry.path());
