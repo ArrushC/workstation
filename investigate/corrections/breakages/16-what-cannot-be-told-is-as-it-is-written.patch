@@ -1,5 +1,4 @@
 # noticed-by: lib core::fs::tests::where_nobody_can_say_what_a_path_is_that_is_an_error
-# noticed-by: interrupted_index a_state_directory_in_what_mise_manages_is_known_in_every_spelling
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
 @@ -694,7 +694,7 @@

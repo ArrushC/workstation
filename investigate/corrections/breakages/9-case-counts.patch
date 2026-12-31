@@ -1,5 +1,4 @@
 # noticed-by: interrupted_index nor_in_another_repository_or_under_another_spelling
-# noticed-by: interrupted_index a_state_directory_in_what_mise_manages_is_known_in_every_spelling
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
 @@ -1264,7 +1264,7 @@

@@ -142,3 +142,17 @@ last look at what is there, so that what is saved meanwhile stays. Written befor
 - `wsl`: as in the tenth commit.
 - `endpoint`: as in the seventh commit, with the final program. The files that it keeps are the ones that are proposed
   for the measurement; those of the seventh commit's run are not.
+
+**What the eleventh commit showed.** The 53 tests of `tests.txt`, the whole suite and both versions of WSL as expected, and the rehearsal
+too (38 checks; 100 writes of each kind, none wrong, for the candidate as for 0.3.0). Each of the 36 breakages was noticed.
+But the job `breakages` ended red, because for two of them a second test was named that does not notice it:
+
+- `9-case-counts`, `a_state_directory_in_what_mise_manages_is_known_in_every_spelling`: Windows gives a name back with
+  the letters that the disk has, so nothing is left to compare without regard to case where the directory is there.
+  `nor_in_another_repository_or_under_another_spelling` asks for one that is not, and notices it. (`wsl` has the
+  same spellings on a disk of Windows; this fault was not tried there.)
+- `16-what-cannot-be-told-is-as-it-is-written`, the same test: `ws` stops there before that question matters, because the
+  index cannot be read. The unit test notices it.
+
+In the seventh commit's run these two had counted as noticed because that test failed without a breakage too. The two
+names are taken out. Nothing was run again for that: the program and the files that were rehearsed are the same.
