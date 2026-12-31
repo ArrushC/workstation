@@ -312,6 +312,8 @@ pub(crate) fn replace(
     };
     #[cfg(test)]
     cut_short::reached("has its name");
+    #[cfg(test)]
+    cut_short::reached("to be looked at");
     let now = seen(path, most);
     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
     let error = match ended {
@@ -821,8 +823,9 @@ pub(crate) mod cut_short {
 
     /// Do `what` once, when `point` is reached next: "installed" (one was put back, and is not
     /// looked at yet), "unread" (a file could not be read to compare it), "refused" (Windows
-    /// refused a rename, which is tried again), "to be renamed", "to be changed" (a reconcile has
-    /// looked at everything, and writes next).
+    /// refused a rename, which is tried again), "to be renamed", "has its name" (or was not renamed),
+    /// "to be looked at" (right after that), "to be changed" (a reconcile has looked at everything,
+    /// and writes next).
     pub(crate) fn at(point: &'static str, what: impl FnOnce() + 'static) {
         AT.with_borrow_mut(|all| all.push((point, Box::new(what))));
     }
@@ -1230,29 +1233,45 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The new file is held until it has its name, so that no other is taken for it; and it is let go before it is
-    /// looked at there: on a disk of Windows WSL 2 does not find what was renamed as long as anything holds it.
+    /// On a disk of Windows WSL 2 does not find a file that was renamed as long as anything holds it, and once it is let
+    /// go it is there: a hosted run showed that, and here it is played, by a file that is out of the way until nothing of
+    /// this process leads to it. It is in place then. Everywhere else it is held until it was looked at, so that
+    /// its number is not given to another file meanwhile, which would be taken for it.
     #[cfg(target_os = "linux")]
     #[test]
-    fn what_has_its_name_is_let_go_before_it_is_looked_at() {
-        use std::{cell::RefCell, rc::Rc};
+    fn what_is_found_only_once_it_is_let_go_is_in_place() {
+        use std::{cell::Cell, rc::Rc};
         let dir = scratch("let-go");
-        let to = dir.join("index");
-        for is_there in [false, true] {
-            assert_eq!(to.exists(), is_there);
-            let held = Rc::new(RefCell::new(Vec::new()));
-            for point in ["to be renamed", "has its name"] {
-                let (dir, held) = (dir.clone(), Rc::clone(&held));
-                cut_short::at(point, move || {
+        let (to, away) = (dir.join("index"), dir.join("away"));
+        for is_out_of_the_way in [false, true] {
+            for was_there in [false, true] {
+                let case =
+                    format!("out of the way: {is_out_of_the_way}, there before: {was_there}");
+                let _ = std::fs::remove_file(&to);
+                if was_there {
+                    std::fs::write(&to, b"before").unwrap();
+                }
+                if is_out_of_the_way {
+                    let (to, away) = (to.clone(), away.clone());
+                    let hide = move || std::fs::rename(to, away).unwrap();
+                    cut_short::at("has its name", hide);
+                }
+                let held = Rc::new(Cell::new(None));
+                let (count, dir) = (Rc::clone(&held), dir.clone());
+                let (from, back) = (away.clone(), to.clone());
+                cut_short::at("to be looked at", move || {
                     let all = std::fs::read_dir("/proc/self/fd").unwrap();
                     let all = all.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok());
                     let here = all.filter(|to| to.starts_with(&dir)).count();
-                    held.borrow_mut().push((point, here));
+                    count.set(Some(here));
+                    if is_out_of_the_way && here == 0 {
+                        std::fs::rename(from, back).unwrap();
+                    }
                 });
+                atomic_write(&to, b"ours", None).unwrap_or_else(|error| panic!("{case}: {error}"));
+                assert_eq!(std::fs::read(&to).unwrap(), b"ours", "{case}");
+                assert_eq!(held.get(), Some(usize::from(!is_out_of_the_way)), "{case}");
             }
-            atomic_write(&to, b"ours", None).unwrap();
-            let expected = [("to be renamed", 1), ("has its name", 0)];
-            assert_eq!(*held.borrow(), expected, "there before: {is_there}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

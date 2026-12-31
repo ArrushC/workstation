@@ -2431,6 +2431,24 @@ fn an_index_that_is_held_for_a_moment_is_waited_for() {
     assert!(is_read && !ended.out.contains(": 0 file"), "{ended:?}");
 }
 
+/// So is a dotfile that mise manages: a reconcile reads all of them, before its change and after it.
+#[cfg(windows)]
+#[test]
+fn a_dotfile_that_is_held_for_a_moment_is_waited_for() {
+    let place = edited("held-dotfile");
+    let held = close_to_readers(&place.world.home().join(".both"));
+    let ended = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        place.ws(&["reconcile", "--record", "~/.rc", "--yes"], &[])
+    });
+    assert!(ended.ok(), "{ended:?}");
+    let recorded = std::fs::read(place.world.checkout().join("dotfiles/rc")).unwrap();
+    assert_eq!(recorded, b"one\nlocal\n", "{ended:?}");
+}
+
 /// What a `ws` leaves that is killed while it writes, or right after it, before the file has its place: of a
 /// file in the repo at the checkout's root, where mise deploys nothing from, also where the file is in a
 /// directory that is deployed whole. Of a live one beside it, in the same directory (it gets that directory's

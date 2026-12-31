@@ -1789,3 +1789,25 @@ fn a_state_directory_behind_a_link_of_the_other_kind_hides_nothing() {
     assert!(!real.join(REGISTRY).exists(), "another one was begun");
     assert_eq!(left_for(&real, REGISTRY), before);
 }
+
+/// Windows: a registry that another program holds for a moment (endpoint protection reads what was written as soon as
+/// it has its name) is one that is there: the next `ws` waits for it.
+#[cfg(windows)]
+#[test]
+fn a_registry_that_is_held_for_a_moment_is_waited_for() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let place = place("held-registry");
+    assert!(place.open("alpha", &[]).ok());
+    let mut options = std::fs::OpenOptions::new();
+    let options = options.read(true).share_mode(0);
+    let held = options.open(place.registry()).unwrap();
+    let ended = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        place.open("beta", &[])
+    });
+    assert!(ended.ok(), "{ended:?}");
+    assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
+}
