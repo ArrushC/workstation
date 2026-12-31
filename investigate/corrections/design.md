@@ -259,3 +259,26 @@ replace it is kept". In WSL 1 there was none; on WSL's own disk this was not run
   before and the one now did not, in 584 and 583.
 
 The trial is not in the pull request: its 4 lines are more than the ceiling has room for.
+
+**Seventeenth commit** (all jobs): the program is the pull request's with that correction (`candidate`): after a rename that
+the system called done, where nothing has the name, it looks again every 10 ms and for a second at most. The change that was tried
+(`trial/`) is not built any more. Written before it ran:
+
+- `shown` and `whole`: every test passes. One test is new here: nothing is waited for where the file is there, or where nothing was
+  renamed. The three others of this correction are for Unix, and run in the pull request's own CI.
+- `breakages`: two more, 66 in all. A program that waits also for what is there, and one that waits also where nothing was renamed:
+  that one test notices both.
+- `wsl`, two `ws` that write the registry all the time (`pair.rs`). After each of them the registry itself is read, and held to:
+  the very text that `ws` writes; every entry recorded so far, by either of the two, each with its directory and not with an older time;
+  the one just recorded, with a time between start and end; no other. At the end: the exact set of entries, and no file left. I expect:
+  - WSL 2, disk of Windows: 0.3.0 calls no write a failure, the program before this correction (`ws-last`, from `468e708d`) some, and
+    in each of those the entry is in the registry all the same. The one now: none in 180 seconds, and nothing wrong with any registry.
+  - WSL 2 on WSL's own disk, and WSL 1 on both: none, for every program.
+  - 0.3.0 may take the other project now and then.
+- `wsl`, one `ws` that writes, and another process that has the new file open from before the rename (`pair.rs grab`). WSL 2, disk
+  of Windows: held for 300 ms, the program before calls it a failure, and the one now waits and says it is recorded, which it is. Held for 3
+  seconds both call it a failure, the one now after about a second, and keep a copy with the very bytes of the registry. All other
+  places: nobody waits.
+- `wsl`, the rest: as in the sixteenth commit.
+- `endpoint`: as in the fourteenth. Its three files, with their sums, replace those of run 52974309722 as what is proposed for the
+  measurement. Nothing of it runs on anybody's PC.

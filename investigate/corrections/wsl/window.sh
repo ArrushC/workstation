@@ -4,13 +4,14 @@
 # that is found without it. While another program is right after its rename of the registry, on a disk of Windows WSL 2
 # finds none, and `omega` is a part of the other one's name. Which of the two is opened, recorded or gets a note then, with
 # the pull request's program before the correction (`ws-before`) and with the corrected one (`ws`)?
+# And with two `ws` that write all the time: what is in the registry after each of them (`pair`)? There `ws-last` is the pull
+# request's program that called some writes failures that were none.
 set -u
 W=$1 programs=$2 R=$3 version=$4 failed=0 n=0 seen=0
 mkdir -p "$R/bin" "$W/fake" "$W/temp" "$W/config" "$W/home/projects/omega-two/.git" "$W/elsewhere/omega/.git" "$W/home/.config/mise"
-for one in ws ws-before ws-0.3.0 ws-trial holder held; do cp "$programs/$one" "$R/bin/$one"; done
+for one in ws ws-before ws-last ws-0.3.0 holder held pair; do cp "$programs/$one" "$R/bin/$one"; done
 cp "$programs/wsfake" "$R/bin/mise"
 chmod 755 "$R"/bin/*
-for one in 1 2 3; do mkdir -p "$W/elsewhere/beta-$one/.git"; done
 uname -r
 
 run() { # <program> <state directory> <words…>
@@ -93,41 +94,45 @@ for disk in windows linux; do
   "$R/bin/held" "$at" | sed "s/^/     disk of $disk, /"
 done
 
-echo "== two at once, both of them ws: one records three other projects in turn, the other one looks for omega"
-length=20
-[ "$version" != 2 ] || length=90
-for program in ws-0.3.0 ws-before ws ws-trial; do
-  fresh windows
-  : >"$W/temp/writer"
-  (
-    i=0
-    while [ -e "$W/temp/writer" ]; do
-      i=$((i % 3 + 1))
-      if run "$program" "$state" open --cd -- "$W/elsewhere/beta-$i" >"$W/temp/said"; then
-        echo written >>"$W/temp/written-$program"
-      else
-        echo "     $program, the one that records was refused: $(cut -c1-700 "$W/temp/said")"
-        echo "       then there: $(ls -A "$state" | tr '\n' ' ')"
-      fi
-    done
-  ) &
-  all=0 wrong=0 refused=0 until=$(($(now) + length * 100))
-  while [ "$(now)" -lt "$until" ]; do
-    said=$(run "$program" "$state" open --cd -- omega) || {
-      refused=$((refused + 1))
-      echo "     $program, the one that looks was refused: $(printf '%s\n' "$said" | cut -c1-700)"
-      echo "       then there: $(ls -A "$state" | tr '\n' ' ')"
-    }
-    all=$((all + 1))
-    case "$said" in *omega-two*) wrong=$((wrong + 1)) ;; esac
-  done
-  mv "$W/temp/writer" "$W/temp/writer-$program"
-  wait
-  line="$program: $all times looked for in $length seconds, $wrong times the other project, $refused times refused, beside $(wc -l <"$W/temp/written-$program") writes"
-  if [ $program = ws ]; then
-    result "$([ $wrong = 0 ] && [ $refused = 0 ] && ! grep -q omega-two "$state/workspaces.json" && grep -q /omega\" "$state/workspaces.json" && echo 0 || echo 1)" "$line"
-  else echo "     $line"; fi
-done
+echo "== two ws at once, both of which write all the time: what is in the registry after each of them"
+both() { # <disk> <program> <seconds> <must it be right: 0 or 1>
+  at=$W
+  [ "$1" = windows ] || at=$R
+  echo "     disk of $1, $2, $3 seconds"
+  "$R/bin/pair" both "$R/bin" "$2" "$W" "$at/pair-$2" "$3" "$4" || failed=$((failed + 1))
+}
+if [ "$version" = 2 ]; then
+  both windows ws-0.3.0 60 0
+  both windows ws-before 60 0
+  both windows ws-last 90 0
+  both windows ws 180 1
+else
+  for program in ws-0.3.0 ws-before ws-last; do both windows $program 20 0; done
+  both windows ws 40 1
+fi
+for program in ws-0.3.0 ws-last; do both linux $program 15 0; done
+both linux ws 30 1
+
+echo "== one ws writes, and another process has the new file open from before the rename"
+grab() { # <disk> <program> <milliseconds> <what is expected>
+  n=$((n + 1))
+  at=$W
+  [ "$1" = windows ] || at=$R
+  echo "     disk of $1"
+  "$R/bin/pair" grab "$R/bin" "$2" "$W" "$at/grab-$n" "$3" "$4" || failed=$((failed + 1))
+}
+if [ "$version" = 2 ]; then
+  grab windows ws-0.3.0 300 any
+  grab windows ws-last 300 failed
+  grab windows ws 300 waited
+  grab windows ws-last 3000 failed
+  grab windows ws 3000 failed
+else
+  grab windows ws-last 3000 as-ever
+  grab windows ws 3000 as-ever
+fi
+grab linux ws-last 3000 as-ever
+grab linux ws 3000 as-ever
 
 echo "== where there is no registry: 40 lists each"
 for disk in windows linux; do
