@@ -234,7 +234,7 @@ a failure that was none.** In WSL 2, on the disk of Windows, in 90 seconds with 
 | | Opened, of all that were tried | Called a failure | The other project |
 |---|---|---|---|
 | 0.3.0 | 944 of 944 | 0 | 0 |
-| The pull request before the last corrections | 880 of 882 | 2 | 0 |
+| The pull request before the last corrections | 878 of 880 | 2 | 0 |
 | The pull request now | 888 of 896 | 8 | 0 |
 
 Each of the ten says "could not be written: another program changed it while it was replaced: it is not there now, and what was to
@@ -247,3 +247,15 @@ replace it is kept". In WSL 1, and in WSL 2 on its own disk, there was none. So 
 - After each such failure the names in the state directory are written down. I expect the registry there, and one file more beside it.
 - `ws-trial`: the same program with `trial/wait-until-it-is-found.patch` (4 lines; in no pull request). Where the system said that the
   rename was done, and nothing is found under the name, it looks again for at most a second. I expect no such failure.
+
+**What the sixteenth commit showed** (run 52978916582):
+
+- `held.rs`: as I expected. Held by another process from before the rename, the *new* file is found only once that one lets go of it
+  (501 and 502 ms of 500). Who holds the *old* one, or opens the new one later, changes nothing: found at once.
+- After each failure the registry is there, and one copy more beside it, 17 times of 17. (Its name was looked for, not its content.)
+- Two `ws` that write all the time: 0.3.0 no failure in 1,255 writes, the program before 6 in 1,138, the program now 11 in 1,123, **the
+  trial none in 1,200.** So looking again for a moment ends it. What it is that holds the file at that instant is not established.
+- **0.3.0 took the other project once** in 656 looks. So what the last corrections put right (h13) is older than 0.3.1. The program
+  before and the one now did not, in 584 and 583.
+
+The trial is not in the pull request: its 4 lines are more than the ceiling has room for.
