@@ -310,6 +310,8 @@ pub(crate) fn replace(
         discard(&temp);
         return Ok(false);
     };
+    #[cfg(test)]
+    cut_short::reached("has its name");
     let now = seen(path, most);
     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
     let error = match ended {
@@ -1225,6 +1227,33 @@ mod tests {
             between > 0,
             "never between the look and the rename: {before} before it"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The new file is held until it has its name, so that no other is taken for it; and it is let go before it is
+    /// looked at there: on a disk of Windows WSL 2 does not find what was renamed as long as anything holds it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_has_its_name_is_let_go_before_it_is_looked_at() {
+        use std::{cell::RefCell, rc::Rc};
+        let dir = scratch("let-go");
+        let to = dir.join("index");
+        for is_there in [false, true] {
+            assert_eq!(to.exists(), is_there);
+            let held = Rc::new(RefCell::new(Vec::new()));
+            for point in ["to be renamed", "has its name"] {
+                let (dir, held) = (dir.clone(), Rc::clone(&held));
+                cut_short::at(point, move || {
+                    let all = std::fs::read_dir("/proc/self/fd").unwrap();
+                    let all = all.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok());
+                    let here = all.filter(|to| to.starts_with(&dir)).count();
+                    held.borrow_mut().push((point, here));
+                });
+            }
+            atomic_write(&to, b"ours", None).unwrap();
+            let expected = [("to be renamed", 1), ("has its name", 0)];
+            assert_eq!(*held.borrow(), expected, "there before: {is_there}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

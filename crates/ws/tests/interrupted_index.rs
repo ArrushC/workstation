@@ -1350,7 +1350,15 @@ fn a_state_directory_in_what_mise_manages_is_known_in_every_spelling() {
                 ] {
                     let ended = place.ws(args, &set);
                     println!("{case}: {args:?}: {:?} {}", ended.code, ended.err);
-                    let is_said = ended.err.contains("would keep copies of private files");
+                    // (Windows finds nothing behind a link of the kind for files that leads to a directory. With
+                    // no state directory there yet the index cannot be read, which stops just as much.)
+                    let why = match (kind, is_there) {
+                        ("file", false) if cfg!(windows) => {
+                            "baselines are read-only until it can be read"
+                        }
+                        _ => "would keep copies of private files",
+                    };
+                    let is_said = ended.err.contains(why);
                     if ended.code != Some(code) || !is_said || place.everything() != before {
                         wrong.push(format!("{case}: {}", args.join(" ")));
                     }
