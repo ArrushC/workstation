@@ -1676,7 +1676,7 @@ The warning that a kept index stops the clean-up of stored contents names that f
 
 ## The correction 0.3.1 after the owner's review (2026-12-30)
 
-The owner read the finished branch (`88c542c9`), did not accept some of what the section above leaves open, and then approved the measured proposal for it: at most **750** lines, the features frozen, and `dotfiles/model.rs`, `apply.rs` and `session.rs` for these corrections. It is **750** of 750. Pull request #275 is still a draft. **Nothing is merged, released, pinned or on a host.** The decisions are in the plan, section 9.
+The owner read the finished branch (`88c542c9`), did not accept some of what the section above leaves open, and then approved the measured proposal for it: at most **750** lines, the features frozen, and `dotfiles/model.rs`, `apply.rs` and `session.rs` for these corrections. It is **750** of 750. Pull request #275 is still a draft. **Nothing is merged, released, pinned or on a host.** The decisions are in the plan, section 9. **Later corrections, up to 775 lines, are in the next section, "The last corrections of 0.3.1"; what is said here of h1, h3, h4, h12, h13 and h15 is how it was before them.**
 
 ### What came first
 
@@ -1741,7 +1741,7 @@ There a file that has been renamed is not found under its new name as long as an
 
 **Now** the file is let go where nothing is found under the name, on Unix alone, and then looked for again. Everywhere else it is held as before. A first form of this let go of it after each rename. The two readers found what that gives up, so it was replaced before it was on the branch as a program; the test of the first form is in `6de0741a`, that of the second in `3051022d`. The hosted run with the second form: as expected in WSL 2 and WSL 1, for copies, the index, the registry, a source in the checkout and a recovery.
 
-**What is left (h13):** another process does not find the file either, from the rename until it is let go.
+**What is left (h13):** another process does not find the file either, from the rename until it is let go. (Corrected since then for the registry: see the next section.)
 
 ### Two at once
 
@@ -1771,10 +1771,10 @@ After the correction for WSL 2 the final diff was read once more, whole, by **tw
 | g10 | A person's work on a conflict was removed when `ws` ended in a way that nobody foresaw (standard output on a full disk) | Low | Corrected: held from before the editor opens |
 | g11 | A `ws apply` beside a `ws reconcile`, above | Medium, small window | Corrected for what a person made of a conflict |
 | **Left** | | | |
-| h1 | **A change between the two lines that mark a block entry** is replaced by the next apply. `ws` says "no local edit would be overwritten", and keeps no copy. Shown with the real mise; 0.3.0 is the same | Medium | For the owner: 8 to 10 lines. README says it |
+| h1 | **A change between the two lines that mark a block entry** is replaced by the next apply. `ws` says "no local edit would be overwritten", and keeps no copy. Shown with the real mise; 0.3.0 is the same | Medium | For the owner: 8 to 10 lines. README says it. **Since then:** put off as a technical debt; the messages say what is not looked for |
 | h2 | A file that is new in a directory entry during the last look is in no copy | Low, older | About 5 to 8 lines |
-| h3 | A home path that is not valid UTF-8: the store cannot be opened, and with `WS_NO_BACKUP=1` the root is not looked at. Before, `ws apply` always refused there | Very low, **new** | 4 to 5 lines |
-| h4 | The clean-up of old backups and contents follows a link of theirs that a person made to some other directory, and removes what lies there | Low, older | About 2 lines, in `backup.rs` too |
+| h3 | A home path that is not valid UTF-8: the store cannot be opened, and with `WS_NO_BACKUP=1` the root is not looked at. Before, `ws apply` always refused there | Very low, **new** | 4 to 5 lines. **Since then: corrected** |
+| h4 | The clean-up of old backups and contents follows a link of theirs that a person made to some other directory, and removes what lies there | Low, older | About 2 lines, in `backup.rs` too. **Since then: corrected** |
 | h5 | A link on mise's side that leads nowhere yet is taken for "not there"; the next look sees it. A bind mount is not seen | Low | 3 and about 6 lines |
 | h6 | The last copy in memory is dropped in some cases after the index or the registry vanished | Low, older | 1 to 5 lines |
 | h7 | The first try replaces also what came where nothing was, after the last look at it. On Linux as on Windows | Low, older | 1 to 2 lines, with the risk of refusing without need |
@@ -1782,10 +1782,10 @@ After the correction for WSL 2 the final diff was read once more, whole, by **tw
 | h9 | Where a file system never locks, `ws reconcile` waits 30 seconds and changes nothing (before, it wrote and did not record) | Low | On purpose |
 | h10 | Messages: "couldn't copy" is also said of a file that was only saved meanwhile; a merge that a program made can be called kept right before it is removed; an empty temporary file whose identity cannot be asked stays without a word; a leftover of the registry over 1 MiB is refused | Trivial | 0 to 2 lines each |
 | h11 | Two `ws` of which each has mise write another line or block of the same file (`ws reconcile`, a `line` or `block` entry): this does not take `reconcile.lock`, so what one records in the repo can be written over by the other. Each has its backup, and the live file keeps both | Low, older | 4 to 5 lines |
-| h12 | A state directory in a managed one that an **older** `ws` has already filled: where nothing is at risk `ws apply` goes on, and mise deploys what lies there, copies of private files too | Low, older; privacy | 3 to 4 lines |
-| h13 | **WSL 2 with a home on a disk of Windows:** while one `ws` replaces a file, another process finds none, for a moment. A `ws` that only reads the registry takes no lock. It can say that there is no project, and it can take a word that only the registry knows exactly for another project that begins alike (`omega` for `omega-two`): that one is opened, or gets the note | Low, **new**; two short calls long, and only with the state directory on such a disk | About 3 lines. Each start without a registry waits a moment then |
+| h12 | A state directory in a managed one that an **older** `ws` has already filled: where nothing is at risk `ws apply` goes on, and mise deploys what lies there, copies of private files too | Low, older; privacy | 3 to 4 lines. **Since then: corrected** |
+| h13 | **WSL 2 with a home on a disk of Windows:** while one `ws` replaces a file, another process finds none, for a moment. A `ws` that only reads the registry takes no lock. It can say that there is no project, and it can take a word that only the registry knows exactly for another project that begins alike (`omega` for `omega-two`): that one is opened, or gets the note | Low, **new**; two short calls long, and only with the state directory on such a disk | About 3 lines. Each start without a registry waits a moment then. **Since then: corrected, and nothing waits where there never was one. The summary had understated it, and it is not only new: 0.3.0 does it too. See the next section** |
 | h14 | On Windows the file that a merge's editor saved is read once: where a scanner holds it just then, the merge stops. That is said, and what was made is kept | Very low | 0 to 1 line and a test |
-| h15 | A link to a directory above the file is pointed elsewhere while `ws` writes: the new file is in the directory that was looked at, another one of that name in the new directory counts as a later writer's, and `ws` says that it is done | Very low; nothing is lost. On Linux **new** | About 2 lines |
+| h15 | A link to a directory above the file is pointed elsewhere while `ws` writes: the new file is in the directory that was looked at, another one of that name in the new directory counts as a later writer's, and `ws` says that it is done | Very low; nothing is lost. On Linux **new** | About 2 lines. **Since then:** what a success says is written down exactly, in the next section |
 | h16 | The hook's line on how it is used leaves out `put-back`; an empty `reconcile.lock` can be made in a state directory in which no copy may lie | Trivial | 1 line each |
 
 Findings 17, 23, 24, 26, 27 and 29, and e1, e3 to e6, c7 and c9 of the section above, are as they were decided there.
@@ -1920,3 +1920,214 @@ A stray config above a world: with the ceiling mise does not read it; without, t
 **Commits** have a box too: the live checkout's files, its `HEAD`, index, `main`, hooks and Git settings, the home and mise's store are read-only, there is no network, and mise is told not to install by itself. The whole of the lint passes in it.
 
 **The lessons:** a scratch `HOME` and scratch directories for mise are no isolation where the world itself lies below the real home. And a hook that runs a tool manager can install.
+
+
+## The last corrections of 0.3.1 (2026-12-31)
+
+The owner read the section above and withheld the merge and the measurement on a PC until three of its findings were corrected: **h13, h4 and h12**, with truthful words for h1. Asked about h3, the owner approved its correction too. For this, and for nothing else, the ceiling was raised to **775** lines and `dotfiles/backup.rs` was opened. It is **775** of 775. Pull request #275 is still a draft. **Nothing is merged, released, pinned or on a host.** The decisions are in the plan, section 10.
+
+### What came first
+
+| | |
+|---|---|
+| Drafts in a scratch directory | Written **beside** the tests, not after them: they measured the size, and the readers read them |
+| `2168b88d`: the tests, with the program as it was | Red in CI (run 52969283459) as it was written down before. Linux: 1,282 passed and 19 failed, just the 19 that were named. Windows: 1,144 passed and 15 failed, the 15 of the 19 that run there |
+| `46543473`: the corrections, 775 lines | Run 52971684428. Linux: 1,330 passed, none failed. Windows: 1,156 passed and **3 failed**, all three by a fault of the test |
+| `1e811e51`: three tests put right | Run 52974214796. Linux: 1,330 passed, Windows: 1,186, none failed |
+
+**The three tests** compare the path that a message names with the one they had made. On Windows a path can be written with `/` and with `\`, and the tests' own mixed both. The program had refused, with the right status and the right file. So on Windows those three were red before the correction for that reason too, and their red run says nothing there. What does is the deliberate breakages on Windows, run again with the tests as they are now. No line of the program was changed for them.
+
+### h13: a word taken for another project
+
+**The summary of the section above understated this.** It contradicts what finding 19 was corrected for: that a word which is one project's whole name is never taken for another one. **And it was called new, which is not the whole of it.** 0.3.1 had made it possible at each write, because it held the new file past the rename. But 0.3.0, which lets go of it before, does it too: once in 1,152 looks beside a `ws` that wrote all the time (below).
+
+In WSL 2, with the state directory on a disk of Windows, no other process finds the registry from the moment `ws` renames it until `ws` lets go of it. A `ws` that only read it waited 1.5 seconds at most, and only where it saw that a replacement was going on. If it saw nothing at all, it took that for "there is no registry yet". Then `omega`, which only the registry knows, was a part of `omega-two`, which is found without it, and that one was opened, recorded, or got the note.
+
+**Now** a reader that finds no registry where one was written before (its lock file is there) takes the registry's lock and looks again. A writer holds that lock from before its first look until it has let go of the file. So "there is none" is said only of what is seen while no writer is at it, and how long that takes makes no difference. No fixed wait decides which project is meant. If the lock can't be had within ten seconds, or not at all, nothing is opened, recorded or written, and a list says that it is incomplete.
+
+Where there never was a registry, there is no lock file: nothing is waited for and none is made. Completion still waits for nobody; it opens nothing.
+
+| | Shown |
+|---|---|
+| A test that needs no timing | The program that replaces the registry is held right after its rename, for as long as the test wants. Asked meanwhile: `ws open`, `ws resume`, a note. Before: `omega-two`, on every system. Now: `omega`, after the other one has let go |
+| WSL 2, a disk of Windows, a hosted runner | Kernel 6.18, run 52972033869. A writer is held right after its rename for three seconds, twice as long as was waited for before. Another process finds no registry meanwhile. **Before (`0efe0daf`): `omega-two`, three times of three;** `ws open` and `ws resume` opened it, and it got the note. **Now: `omega`, three times of three,** after 3.2 seconds. Held for 12 seconds: an error that names the lock, nothing opened or written |
+| WSL 1 on both disks, WSL 2 on its own disk | The registry is found all the time, and both programs take `omega` |
+| Windows and Linux | The same tests in CI. Linux once more in the box: 583 looks beside 550 writes, none of another project, none refused |
+| A writer that never ends | An error that names the lock file after ten seconds, and nothing is opened or written |
+| WSL 2, a disk of Windows, two `ws` at once without anything that holds them (four runs) | The other project: 0.3.0 once in 1,152 looks, the program before the correction never in 1,239, **the corrected one never in 1,250** |
+
+**What it costs where there is no registry** (release builds, 300 rounds by turns, Linux, files in memory):
+
+| | Before | Now | Mean difference |
+|---|---|---|---|
+| No state directory: `ws open --list`, `ws resume --list` | 1.15 and 1.11 ms | 1.10 and 1.05 | −0.03 and −0.08 ms |
+| An empty one | 0.91 and 1.15 | 0.92 and 1.13 | 0.00 and 0.00 |
+| The registry was removed, its lock file is there | 0.93 and 1.04 | 0.97 and 1.02 | +0.02 and +0.02 |
+
+None of it can be told from chance but the second −0.08, which is no delay. In the hosted WSL 2, 40 lists each, twice: on the disk of Windows 93 and 92 ms before, 94 and 91 now, where there never was one. Where it was removed and the lock file is there: 91 and 94 before, 111 and 108 now, so **14 to 20 ms more** for taking the lock there (12 to 20 in the later runs); on WSL's own disk 1 to 4 ms. I had expected under 10. A first use pays nothing.
+
+**Not covered:** a `ws` older than 0.1.20, which takes no lock; one of 0.1.20 to 0.3.0 that writes at that moment, since it does not look whether its file is found before it lets go of the lock; another program that moves the registry away; and a file system that does not lock (there `ws` refuses).
+
+### k1: a write that is called a failure, and was none (not corrected: for the owner)
+
+**Found last, by the hosted run that was to show h13 once more.** In WSL 2, with the state directory on a disk of Windows, `ws open` ends now and then with status 1 and "could not be written: another program changed it while it was replaced: it is not there now, and what was to replace it is kept". It had been written: the system had said that the rename was done, and the registry is there right afterwards (looked for by its name; its content was not read in these runs). Nothing is lost, and nothing is opened. What is left is a needless copy beside it, one for each time.
+
+| Two `ws` that write all the time, WSL 2, a disk of Windows | Writes that were tried | Called a failure |
+|---|---|---|
+| 0.3.0 | 2,199 | 0 |
+| `0efe0daf`, before the last corrections | 2,399 | 10 |
+| **The program as it is** | 2,398 | **21** |
+| A trial with 4 lines more | 1,200 | 0 |
+
+(Runs 52972033869, 52974309722, 52976151776 and 52978916582; the last two write down what each one says. In WSL 1 there was none. On WSL's own disk this was not run; there the probe finds a renamed file at once, whoever holds it.) **So 0.3.1 made this.** Whether the last corrections made it more frequent, or that is chance, these numbers do not say.
+
+**Why:** a file that was renamed is not found there as long as anything holds it that had it open before the rename. A probe showed it: held by another process for half a second, it is found after 501 ms; who holds the *old* file, or opens the new one later, does not matter. `ws` lets go of its own handle and looks once more, once. What still holds the file at that instant in the runs with two `ws` is not established.
+
+**What follows from it:** the open has to be run again, and the message blames another program and advises a look. While such a copy lies beside `baseline.json`, stored contents are not cleaned up. A dotfile, a note or a source on such a disk can be concerned in the same way. The word is never taken for another project by it: a reader that finds no registry then finds the copy, and refuses.
+
+| | |
+|---|---|
+| Severity | Low to medium: misleading, no loss. **New.** Only WSL 2 with the state directory or the home on a disk of Windows, and somebody who holds the file: another `ws`, or a scanner |
+| Correction | Where the system said that the rename was done and nothing is found, look again for at most a second; after that all is as now. It decides about no project, and calls nothing a success that was not read again. Its test was written first, and says the hosted message word for word |
+| Size | **4 lines: 779, and the ceiling is 775.** So it is not in the pull request. The patch is on the investigation branch, `investigate/corrections/trial/` |
+| Tried | Every test on Linux in a scratch copy (1,302 passed), and the hosted run above. Not yet: Windows, breakages, readers |
+
+Until it is decided the README says what to do.
+
+### h4: the clean-up went by way of links
+
+Fifty backup sets are kept, and stored contents that nothing names are removed. Where `backups`, `blobs` or the store itself was a link that a person had made, what lay behind it was cleaned up as well.
+
+Shown with the real mise and made-up files of a person, by the hooks that every apply runs: 0.3.0 removes 8 of 57 of them without a word, in two cases (links for `backups` and `blobs`; the whole store a link). The corrected program removes none, and says that it does not clean up there and why.
+
+**Now** nothing is removed where the store, `backups` or `blobs` is a link, a junction included. And only what is named as a backup set or as a stored content is, and is no link itself, counts as one: another file or directory beside them stays. Tested with links to directories, linked entries, links that lead nowhere, and on Windows with junctions and both kinds of symbolic links, by real clean-ups. In ordinary directories all is as before: 50 sets are left, the oldest went, and so did the content that nothing names.
+
+**The state directory itself may be a link,** as the owner decided on #248: what is behind that one is `ws`'s own. A second mount of a directory is not recognised.
+
+### h12: private copies that an older `ws` left
+
+A `ws` before 0.3.1 kept its backups wherever its state directory was, also in a directory that mise copies to the home. Where nothing else was at risk, `ws apply` went ahead and mise deployed them.
+
+Shown with the real mise: 0.3.0 itself made the copies there, with a made-up private file in them. Then it was applied, with the state directory still there and with another one by now, with none, one or both of the variables, by `ws apply` and by a whole update.
+
+| | Private files deployed |
+|---|---|
+| 0.3.0 | 2, in each of the 16 |
+| Corrected | None in any of the 16. Status 1; it names a file and what to do |
+
+**Now** `ws apply` and the hook before an apply look at the names of what mise would copy: a file in a directory with the name of a backup set, one whose name is the digest of what it holds, or the unfinished form of that. If there is one, they stop before anything is shown, asked or copied. **`WS_BACKED_UP` and `WS_NO_BACKUP` do not change that.** `ws` moves and removes nothing. The message says what to do, the README in five steps, and after the advice was followed the apply went through, with every backup still there.
+
+**It can refuse too much:** a person's own directory with such a name, too. Excluded, or with another name, it is a dotfile as any other.
+
+### h3: a home whose path is not valid UTF-8
+
+mise makes text of the path of a home, and works with the directory of the converted name. If that one is there and has a checkout, it is another checkout.
+
+| With `WS_NO_BACKUP=1` | 0.2.0, 0.3.0 | 0.3.1 before | Now |
+|---|---|---|---|
+| mise answers with another checkout's root | Refused | **Went on: a regression that 0.3.1 had made** | Refused before mise is started |
+| A directory of the converted name, mise's history on | mise stops by itself, at its journal | The same | Refused before mise is started |
+| The same, history off | **Applies the other checkout's files, status 0** | The same: this is older than 0.3.1 | Refused before mise is started |
+| A home whose path is valid UTF-8, accents and other scripts included | As ever | As ever | As ever |
+
+The first row is shown with a stand-in for mise, the others with the real one. Neither variable changes the refusal. It holds for `ws apply`, both hooks, `ws reconcile`, `edit`, `diff`, `status`, `record` and `update`, and for whatever is picked in the palette. What it does not hold for yet is j20 and j21 below.
+
+### h1: what is not looked for is said
+
+Accepted as a technical debt: **an edit between the two lines that mark a block entry is still replaced by the next apply, without a question or a copy.** Full protection is for a release of its own.
+
+"No local edit would be overwritten" and "nothing to back up" said more than was known. Where a block differs, both now go on: "but an edit inside a marked block is not looked for, and is lost". What is outside of the two lines stays, in 0.3.0 as now: shown with the real mise.
+
+### h15: what "done" says
+
+`ws` calls the replacement of a file done in one of two cases, and in no other:
+
+1. It looked at the path again after the rename, and there is the very file that it wrote (by the system's number for it), with exactly its bytes.
+2. The system said that the rename was done, and what is there now is another file, or cannot be read at the moment.
+
+So it says that **the new file was whole, was flushed to the disk, and did have that name in the directory to which the path led right before the last look.** It does not say that it has it still: a later writer may have replaced it. Nor does it say that the path leads there still: where somebody points a link to a directory above it elsewhere in those milliseconds, the new file is in the first directory, and `ws` says that it is done. Nor does it say that the directory's own entry has reached the disk, should the power go right then.
+
+`ws baseline put-back` says less often that it is done: only after the same bytes were read again at their place.
+
+### What the last two readers found
+
+Two more readers, fresh, one for the clean-ups and the private copies, one for the registry, the words and the home. They read and ran nothing. Each read three times: the corrections, what was changed for their findings, and what was changed for the one that this had made. **Their last word, both: the change is right, no new fault, and the list of what is left is true.** (k1 was found after that, by the hosted run. Neither had named it.)
+
+| | What happens | Severity | |
+|---|---|---|---|
+| j1 | The hook said "without a backup" of a run whose caller had made one | Low to medium, words | Corrected |
+| j2 | A stored content whose writing was ended halfway was not known as a copy | Medium, privacy | Corrected |
+| j3 | The hook first made a backup set, which can push the oldest out, and then stopped without a word of it | Low to medium | Corrected: it looks for private copies first |
+| j4 | `ws apply` showed what differs and asked, and only then stopped. What it showed could be a private copy's contents | Low | Corrected: it stops before |
+| j5 | A checkout below a directory with the name of a backup set could apply nothing any more | Unlikely, total | Corrected |
+| j6 | The advice did not help where a link had led the copies there | Low to medium, words | Corrected |
+| j7 | A refusal because of the home ended with advice about the index | Low, words | Corrected |
+| j8 | The words about marked blocks were said of line entries and of blocks that are not there yet | Low, words | Corrected |
+| j9 | The clean-ups still followed a link where the whole store is one | Low to medium, loss | Corrected, see h4 |
+| j10 | With a home that is not valid UTF-8 the palette edited files in the directory of the converted name, or went there | Medium, very unlikely; older | Corrected |
+| j11 | A comment said that only completion never waits | Trivial | Corrected |
+| j12 | **Made by the correction of j2:** every file with a long hexadecimal name (a SHA-512, say) counted as a private copy, and no variable is a way past that | Medium | Both saw it. Corrected, its test first |
+| **Left** | | | |
+| j13 | Where the check itself can't run and a variable lets the apply go on, nobody looks for private copies. One unreadable file is enough. It is said each time: "private files may be deployed" | Medium, privacy; older | About 8 lines |
+| j14 | Entries with the mode `symlink`, `symlink-each` or `track` are not looked at for private copies. (This repository's lint refuses the first two) | Low to medium, privacy; older | About 8 |
+| j15 | `ws reconcile --apply`, its questions, and `ws edit --apply` do not look for them either. The first two deploy what a person names or says yes to | Low to medium, privacy; older | About 2 |
+| j16 | Where the store or a part of it is a link, the directory that it leads to, and for the store the files in it, are closed to others | Low to medium; older | About 3 |
+| j17 | `ws baseline put-back` puts the registry back before it finds that the home is not valid UTF-8. It starts no mise and writes in the state directory only | Low; older | 1 |
+| j18 | Private copies behind a link to a directory inside a source are not found. But the real mise refuses to copy such a source at all | None known | None |
+| j19 | The directories above the checkout are left out of the question by how they are written. In other letters, or by a link, one with the name of a backup set can still stop an apply | Very low; it can only refuse too much | 0 to 2 |
+| j20 | With a home that is not valid UTF-8, `ws health`, `ws backup` and completion still start mise in the directory of the converted name. **For `ws backup` that means:** restic would run with the settings of that other directory, for `forget` and `prune` too. Which repository it is, is held by `ws` itself | Very unlikely, medium; older | 1 line in `core/process.rs`, which is not opened for 0.3.1 |
+| j21 | The palette and `ws actions` ask mise for its tasks there too; whatever is picked is refused | Low; older | 1 line in `palette/catalog.rs`, not opened |
+| j22 | The reason that is given, "so ws cannot record it in the baseline index", is also given by commands that record nothing | Trivial | 1 to 2 lines in `core/paths.rs`, not opened |
+| j23 | Without a known home the hook now ends with 3 where a variable had made it 0, and `ws edit` and `ws record` with 1 instead of 2 | Low, **new**, on purpose | README |
+| j24 | A reader that finds no registry beside a lock file has to open that file to write. In a state directory that is read-only, or with a lock file of another account, a word is refused and a list called incomplete; before, that was "no registry" | Low, **new**, on purpose | README |
+| j25 | The refusal for a state directory that leads nowhere no longer adds "nothing was opened" | Trivial, **new** | 1 |
+| j26 | "Another ws has been updating the registry" is said where the other one only reads | Trivial, **new** | Words in `workspace/lock.rs`, not opened |
+| j27 | Where something is at risk, the question and the line about the backup name files, and not that a marked block differs too | Low; older | With h1 |
+| j28 | The order in which a list has the projects is read without the lock: for a moment it can be another one. Which project a word names does not depend on it | Low; older | About 3 |
+| j29 | **Not established:** whether a system can let go of the lock of a writer that is killed right after its rename before it lets go of the file | Unknown | |
+| j30 | **What no test looks at:** the palette with a `ws` command, a text or a document picked, or with no home known; a home that is not valid text on Windows | | |
+| j31 | Seen beside h3, in every version: where `MISE_CONFIG_DIR` in the environment names another checkout, mise calls the home its root all the same, and `ws apply` applies that checkout | Low; older; somebody has set it | Not estimated |
+
+h2, h5 to h11, h14 and h16 of the section above are as they were.
+
+### What was run
+
+| | Result |
+|---|---|
+| Every test of `ws` on Linux, here | 1,248 passed |
+| CI on the program with the tests as they are now | `1e811e51` (run 52974214796): Linux 1,330 passed, Windows 1,186, none failed; lint, the pinned program on AlmaLinux 8 and 9 and on Windows, and the notice on Python 3.6 are green too |
+| **Deliberate breakages** of the final program, Linux | **263 of 263 noticed** (and 4 changes that nothing has to notice): those of the section above, and 39 new ones. Three were not at first, since a test of mine put the registry back too late to tell one look from two; it puts it back exactly between them now |
+| The same on Windows | Run 52974309722 on `afe19da0`: **64 of 64 noticed, each by every test that was named for it** (76 pairs of a breakage and a test). First each of the 50 tests has to pass without a breakage; that is new, since run 52971288946 had counted the three wrong tests as if they had noticed something. In the same run the 69 tests of these corrections one by one, and the whole suite once more: 1,159 passed, none failed |
+| Hosted WSL, both versions | Run 52972033869: all 237 checks as expected. Runs 52974309722, 52976151776 and 52978916582: each check but one, **and red for that one, k1**. In run 52971288946 a step of mine gave `tar` a path as Windows writes it, and nothing was measured |
+| **Which program each result is of** | All of the same one. Git's number of `crates/ws/src` is `70b73499c1dba9d0dc48dce7344bfce24f670f6b` in `46543473`, in `1e811e51`, in the investigation branch's commits `c9257cb9`, `0beb2453` and `afe19da0`, and in the commit of these documents. Its `crates` with the tests is `eea310d2…` in `1e811e51`, `afe19da0` and here |
+| The line gate | On scratch copies: 775 lines taken, 776 refused, and one line as typed that is three once it is formatted refused at 774 |
+| The release build | None of the names of the injected failures is in it; they are in a debug build |
+| The demonstrations of the section above, again | 34 with the real mise and the released 0.1.19, 0.2.0 and 0.3.0. 28 say the same as before. Six do not, as they should: three name another device number, one a date and the new words, and two stop earlier than before, because by then the state directory with a private copy lies in what mise deploys |
+
+Some of the room within the 775 lines was made by shorter messages, by imports in place of whole paths, and by two statements that name their arguments inside the text. They do what they did, and no check was taken out for it. It is said here because the owner had asked that no code be compressed to meet the ceiling.
+
+### What it costs
+
+**Accepted for this release, and recorded as work for later:** `ws reconcile --record <file>` takes about **152 %** longer than 0.3.0 at 240 files (207 ms instead of 82), and the hook after an apply that deployed a template anew about **59 %** (102 instead of 64). Both come from asking mise again. Measured once more with the final program: 223 instead of 89, and 112 instead of 71.
+
+**New with h12:** with `WS_BACKED_UP=1`, the hook before an apply has to ask mise what would be deployed. It takes **50 ms instead of 1.4** at 240 files. `ws apply` and `ws reconcile` start it so, once for each apply that they hand to mise. Without the variable it takes what it took (52 ms and 53). The other commands are as in the table of the section above: `ws apply` 57 ms and 56 with 0.3.0, the hook before an apply 53 and 51.
+
+### The measurement on a PC with endpoint protection
+
+Prepared once more, for the final program, and run on hosted Windows only. **Nothing ran on the owner's PC.** The script is the one of the section above; only the four lines that name the build differ. The candidate of run 52942860462 stays as supplementary evidence and is not the one to be run. **If k1 is corrected, this one is not either:** then a new one has to be built and rehearsed.
+
+| | |
+|---|---|
+| Artifact | `ws-031-endpoint-candidate` of run 52974309722, number 18333957480, kept until 2027-03-31. The zip: `10eb510e90788187b8e900227c83a23af8822b2611d954df1ee4a02c85986d58` |
+| `ws.exe` (`ws 0.3.1-dev (afe19da0cd7e)`) | `60b1621b2618aac4c428a4bb27af1fbb5bea1f5d423d736473eb6554d464299b` |
+| `stand-in.exe` | `9e2b4a595610d5ab5b74922c022483304617ccef2c36ffa8b819a3ed3a873829` |
+| `ws-031-writes.ps1` | `4268f298125088d40c10a7fe22a60f8838864bf7eb7cf4c1bcc80546043073a4` |
+| Built from | `afe19da0`, whose program is that of `1e811e51` by git's numbers of all that a build is made of; the job compares them before it builds |
+
+The rehearsal ran just these three files: 38 of 38 checks. 100 writes of each kind, none wrong, for the candidate as for 0.3.0; nothing was left behind. Median in milliseconds, candidate and 0.3.0: `ws open` 49 and 48, `ws reconcile` 76 and 51, `ws baseline put-back` 20. A write that is skipped with status 0 is noticed, for each kind, and so are the made-up failures. There is no failure injection in this `ws.exe`. As before, this says that the script works, and nothing about a PC with endpoint protection.
+
+**Its removal** (`-Remove <directory>`) is a step of its own. It removes only the directory that the script made, and only while its place, its name and its note are as they were and there is no link in it or on the way to it. If something in it is held open, that stays and is named, and the step can be run again. The script itself removes nothing. **What it cannot rule out:** another program that may write there, and that puts a link in place between the last look and one deletion. Then one file of the same name, or one empty directory, could go where the link leads. To close that takes system calls that the script does not have.
+
+### Copies of the owner's rendered dotfiles
+
+The demonstrations that had read the real config (above) left rendered copies of the owner's dotfiles in their made-up homes, and later replays used some of them. They are in four scratch directories that only the owner's account can enter. They are named to the owner, and stay until their removal is approved.

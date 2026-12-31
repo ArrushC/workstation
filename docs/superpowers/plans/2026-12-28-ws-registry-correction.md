@@ -1,6 +1,6 @@
 # A failed replacement must not lose the last complete copy: scope and acceptance criteria (provisionally `ws` 0.3.1)
 
-**Status: finished on the branch `ws/0.3.1-registry-correction`, as a draft pull request (#275), for the owner's final review. Not merged, not released, not pinned, on no host.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, and the answers in section 6; and added the requirements that are marked *(owner)*. On 2026-12-29 the owner approved the implementation up to an open pull request, and decided what section 7 says. **Where they differ, a later one of the sections 7, 8 and 9 goes before what is above it.** What was built, run and found: `../specs/2026-12-22-ws-phase3-evidence.md`, "The correction 0.3.1", "The correction 0.3.1, finished" and "The correction 0.3.1 after the owner's review".
+**Status: finished on the branch `ws/0.3.1-registry-correction`, as a draft pull request (#275), for the owner's final review. Not merged, not released, not pinned, on no host.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, and the answers in section 6; and added the requirements that are marked *(owner)*. On 2026-12-29 the owner approved the implementation up to an open pull request, and decided what section 7 says. **Where they differ, a later one of the sections 7 to 10 goes before what is above it.** What was built, run and found: `../specs/2026-12-22-ws-phase3-evidence.md`, "The correction 0.3.1", "The correction 0.3.1, finished", "The correction 0.3.1 after the owner's review" and "The last corrections of 0.3.1".
 
 **Why.** `../specs/2026-12-27-ws-registry-gap.md`: if a replacement fails for good after the old name is gone, `ws` deletes the last complete copy, and the next `ws open` begins a registry with one entry and reports success. It is in 0.2.0 and unchanged in 0.3.0. Whether Windows ever leaves that state is not known, and this correction does not claim to explain the gap of 2026-12-24.
 
@@ -194,3 +194,24 @@ The owner read the finished branch, and then the measured proposal for what was 
 | **Left for a later decision on compatibility** | `ws resume --json` ends with 0 for a registry that is there and cannot be used. A frozen record holds that |
 | **Demonstrations with the real mise** (2026-12-31) | Only where the live checkout and the real config cannot be reached or written to, after one had reached both. All were made again so |
 | **Before a release** | The writes are measured on a Windows PC with endpoint protection. The script is prepared and tried on a hosted runner; running it there needs an approval of its own |
+
+## 10. What the owner decided later on 2026-12-31
+
+The owner read the final pull request and its evidence, accepted the box for demonstrations and commits, and withheld the merge and the measurement on a PC until some of what was left was corrected.
+
+| | Decision |
+|---|---|
+| **Size** | At most **775** lines (750 before), for what is in this table and what its tests find, and nothing else. It is 775 |
+| **Files** | Also `dotfiles/backup.rs`, for the clean-up alone |
+| **h13, a word taken for another project in WSL 2** | Mandatory. A regression, and against what was decided for finding 19. (The tests found later that 0.3.0 does it too, seldom.) No fixed wait may decide which project is meant, and what is not known may not become an action on another one. First use and completion stay as they are |
+| **h4, the clean-up by way of links** | Mandatory. Nothing unrelated is removed. Where that cannot be made sure, the files stay and it is said |
+| **h12, private copies that an older `ws` left** | Mandatory. They are not deployed by `ws apply` or past the hook before an apply, and neither variable is a way past that. Nothing is moved or removed by itself; the message says what to do |
+| **h3, a home whose path is not valid UTF-8** | To be corrected, after it was shown that another checkout can be applied: such a home is refused before anything that could change a file, whatever is set |
+| **h1, edits inside a marked block** | Full protection is put off to a release of its own, as a technical debt. Until then no message may say more than was looked for |
+| **h15** | What a success says is written down exactly (evidence) |
+| **Performance** | Accepted for this release: about 152 % more for `ws reconcile --record`, and 59 % for the hook after an apply that deployed a template anew, at 240 files. Recorded as work for later, and not touched in 0.3.1 |
+| **Everything else that was left** | Accepted as it is |
+| **Found by the tests of h13, and not decided** (k1 in the evidence) | In WSL 2, on a disk of Windows, `ws` now and then calls a write a failure that was none. The correction takes 4 lines, 779 in all, and the ceiling is 775: it was measured and tried outside of the pull request, and is not in it |
+| **The measurement on a PC** | Not yet. First a new candidate of the final program, with its sums and its rehearsal; then the owner is asked |
+
+**Left for a release of its own, by these decisions:** full protection of edits inside a marked block; the two commands that take longer; the status of `ws resume --json` for a registry that is there and cannot be used (section 6).

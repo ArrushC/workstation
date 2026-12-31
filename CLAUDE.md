@@ -722,7 +722,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   checkout is checked in the answer that is judged (`Model::root`); one that names none keeps the earlier one's.
 - WSL 2 finds no renamed file on a disk of Windows as long as anything holds it (measured on hosted WSL, kernel 6.18):
   `fs::replace` holds the new file while it is looked at, so that its number isn't given to another, and lets go of it
-  on Unix where nothing has the name. No test on Linux or in WSL 1 shows it; the unit test plays it. Whatever takes
+  on Unix where nothing has the name. Where another process still holds it then, it calls the write a failure that was
+  none (known, open: evidence, k1). No test on Linux or in WSL 1 shows it; the unit test plays it. Whatever takes
   time (`in_full`) comes before `still()`: only a look at the new file and the rename lie between.
 - An action of reconcile holds `reconcile.lock` (`Store::lock_changes`) from its check to its save, mise's own
   apply included, and takes `baseline.lock` only inside it. `ws apply`, `ws edit`, the hooks and `apply_edit` (a
