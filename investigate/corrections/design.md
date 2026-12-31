@@ -80,3 +80,22 @@ place of the state directory, and of two reconciles at once. Written before it r
   of with those of the pull request's commit (`investigate/corrections/candidate`). After the rehearsal it keeps the
   three files that it ran, with their SHA-256: `ws.exe`, the stand-in for mise, and the script with those sums written
   into it. That is the one artifact of this branch. It is no release, and nothing installs it.
+
+**What the seventh commit showed.** The endpoint script and all 33 breakages went as expected. Two things did not:
+
+- `wsl`, WSL 2: no copy came into what mise manages, by any link or spelling, and WSL 1 did all as expected. But where
+  copies may be kept, `ws` could not write a file on the disk of Windows: after the rename neither name was found, `ws`
+  said so, and it wrote what it held a second time under another name.
+- `a_state_directory_in_what_mise_manages_is_known_in_every_spelling`: by way of a link of the kind for files, with no
+  state directory there yet, each command stopped with the status that was expected, but gave another reason: the index
+  cannot be read, because Windows finds nothing behind such a link. The test expected the words of the other reason.
+
+**Eighth commit** (only `wsl`; the program is the same): why a file is lost there. Written before it ran:
+
+- `probe.rs` gives a file its name by a rename, once for each way of holding it meanwhile, on both disks. The suspicion
+  is that WSL 2 loses a file that is renamed while it is open to be written, as 0.3.1 has it and 0.3.0 did not. Then
+  the cases `closed` and `held-as-a-path` have the file, and `open-to-write` has not.
+- `ws` 0.3.0 as it was released does the same two commands in the same kind of home. If it writes the files, this is a
+  fault of 0.3.1, and has to be corrected.
+- `ws` with `held-as-a-path.patch` does them too. If the suspicion is right it writes the files.
+- `inside.sh` fails in WSL 2 as before, so the job is red.

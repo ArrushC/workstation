@@ -3,7 +3,11 @@ run.ps1: ws for Linux on a disk of Windows, in a WSL distribution made for it, o
 anywhere else. -Programs: a directory with the Linux builds of ws and of the stand-in for mise.
 #>
 #Requires -Version 7.0
-param([Parameter(Mandatory = $true)][string]$Programs, [Parameter(Mandatory = $true)][string]$Inside)
+param(
+    [Parameter(Mandatory = $true)][string]$Programs,
+    [Parameter(Mandatory = $true)][string]$Inside,
+    [Parameter(Mandatory = $true)][string]$Probe
+)
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'only on a GitHub-hosted runner' }
@@ -39,6 +43,14 @@ foreach ($version in 2, 1) {
     Invoke-Wsl @('-d', $name, '-e', '/bin/true')
     if ($script:code -ne 0) { "NOT SHOWN: WSL $version does not start here ($($script:code))"; continue }
     $ran++
+    $files = Join-Path $env:RUNNER_TEMP "ws-probe-$version"
+    [void][IO.Directory]::CreateDirectory($files)
+    Invoke-Wsl @('-d', $name, '-e', '/bin/sh', (Get-Linux $Probe), (Get-Linux $files), (Get-Linux $Programs))
+    '== as Windows sees it'
+    foreach ($dir in Get-ChildItem -Directory -LiteralPath (Join-Path $files 'files')) {
+        $all = @(Get-ChildItem -Force -LiteralPath $dir.FullName | ForEach-Object { "$($_.Name) ($($_.Length) bytes)" })
+        "    $($dir.Name): $($all -join ', ')"
+    }
     Invoke-Wsl @('-d', $name, '-e', '/bin/sh', (Get-Linux $Inside), (Get-Linux $world), (Get-Linux $Programs))
     if ($script:code -ne 0) { $failed++ }
     # (The same from the side of Windows: nothing of ws has come into the directory, or into the checkout.)

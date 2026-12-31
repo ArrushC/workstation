@@ -1,0 +1,20 @@
+diff --git a/crates/ws/src/core/fs.rs b/crates/ws/src/core/fs.rs
+index c040807..05b67f8 100644
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -553,6 +553,15 @@ fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Res
+     let filled = fill(&file, data, mode);
+     #[cfg(test)]
+     let filled = cut_short::filled(by, &file, filled);
++    // (Only its name is held from here: WSL loses a file on a disk of Windows that is renamed while it is open.)
++    #[cfg(unix)]
++    let file = {
++        use std::os::unix::fs::OpenOptionsExt;
++        let itself = format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&file));
++        let mut options = std::fs::OpenOptions::new();
++        options.read(true).custom_flags(libc::O_PATH);
++        options.open(itself).unwrap_or(file)
++    };
+     let path = tmp;
+     let temp = Temp { path, made, file };
+     if let Err(error) = filled {

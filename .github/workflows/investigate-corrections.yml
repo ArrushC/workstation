@@ -21,7 +21,7 @@ env:
 jobs:
   # The tests of the findings, one after another, with what each of them saw.
   shown:
-    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -41,7 +41,7 @@ jobs:
 
   # Only for the corrected program: the whole suite, as ws-ci.yml runs it on Windows.
   stage:
-    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -133,14 +133,38 @@ jobs:
           mkdir -p "$RUNNER_TEMP/linux"
           cp "crates/target/$target/release/ws" "crates/target/$target/release/wsfake" "$RUNNER_TEMP/linux/"
           ls -l "$RUNNER_TEMP/linux"
+      # (The sum is the one of mise.lock.)
+      - name: The probe, ws 0.3.0 as it was released, and ws with the patch that is tried
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: |
+          target=x86_64-unknown-linux-musl
+          rustc --edition 2024 -O --target "$target" -C linker=rust-lld -o "$RUNNER_TEMP/linux/probe" investigate/corrections/wsl/probe.rs
+          name=ws-0.3.0-$target.tar.gz
+          mkdir -p "$RUNNER_TEMP/released"
+          cd "$RUNNER_TEMP/released"
+          curl -fsSL --retry 3 -o "$name" "https://github.com/ArrushC/workstation/releases/download/ws-v0.3.0/$name"
+          echo "d4a471966076d85fb10107c56ef3a02e03a5c5f4488dd1d9e76759a41e3ccad7  $name" | sha256sum -c -
+          tar -xzf "$name"
+          find . -type f
+          cp "$(find . -type f -name ws)" "$RUNNER_TEMP/linux/ws-0.3.0"
+          cd "$GITHUB_WORKSPACE"
+          git apply investigate/corrections/wsl/held-as-a-path.patch
+          cargo build --release --locked -p ws --bin ws --target "$target"
+          git apply -R investigate/corrections/wsl/held-as-a-path.patch
+          git diff --exit-code
+          cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-held-as-a-path"
+          ls -l "$RUNNER_TEMP/linux"
       - name: In a WSL distribution of its own
         shell: pwsh
-        run: investigate/corrections/wsl/run.ps1 -Programs "$env:RUNNER_TEMP\linux" -Inside investigate/corrections/wsl/inside.sh
+        run: investigate/corrections/wsl/run.ps1 -Programs "$env:RUNNER_TEMP\linux" -Inside investigate/corrections/wsl/inside.sh -Probe investigate/corrections/wsl/probe.sh
 
   # The script with which the endpoint protection of a PC would be measured, tried here, where there is
   # none to speak of: that it does what it says, stops where it has to, and cleans up only after itself.
   # And whether a file that OneDrive or the like keeps in step can still be written.
   endpoint:
+    if: ${{ !contains(github.event.head_commit.message, '[wsl only]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
