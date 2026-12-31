@@ -192,3 +192,28 @@ the pull request's (`candidate`). Written before it ran:
     there, the corrected one takes a lock, which I expect to be under 10 ms more on the disk of Windows.
 - `endpoint`: as in the eleventh commit, with this program. The three files that it keeps, with their sums, replace those of
   run 52942860462 as what is proposed for the measurement. Nothing of it runs on anybody's PC.
+
+**What the thirteenth commit showed** (run 52971288946, and run 52972033869 for `wsl` alone: the first time a step that
+builds the earlier program gave `tar` a path as Windows writes it, and the job ended there before it measured anything).
+
+- `wsl`: as expected. WSL 2 (kernel 6.18), disk of Windows: another process finds no registry while the writer is at it. The
+  program before the correction took `omega-two` three times of three: opened twice, and it got the note. The corrected one took
+  `omega` three times of three, after 3.2 seconds. On WSL's own disk, and in WSL 1 on both, both took `omega`. Held for 12
+  seconds: an error that names the lock. Two `ws` at once for 20 seconds: neither program took the other project (97
+  and 96 looks in WSL 2), so the moment is short there; the one before the correction refused once without need.
+- What an absent registry costs: nothing where there never was one (93 and 92 ms a list before, 94 and 91 now). Where one was removed
+  and the lock file is there, 14 to 20 ms more on the disk of Windows, and 1 to 3 on WSL's own. **I had expected under 10.** The clock of
+  WSL 1 only knows whole seconds, so it says nothing there.
+- `shown`: 66 of the 69 tests passed. **Three failed, and the fault is theirs:** they look for a path in a message as they had
+  written it themselves, with `/` in the middle of a path of Windows. The program had refused as it should, and named the file.
+- `breakages`: so for those three tests this run says nothing: they fail without a breakage too. `breakages.sh` did not look for
+  that. It does now, before the first patch.
+
+**Fourteenth commit** (all jobs): the same program, with those three tests put right as in the pull request (`candidate`).
+Written before it ran:
+
+- `shown` and `whole`: every test passes.
+- `breakages`: each test that a patch names passes without a breakage, and each of the 64 is noticed by every one of them.
+- `wsl`: as before.
+- `endpoint`: as before. The files of this run are the ones that are proposed for the measurement, not those of 52942860462
+  or 52971288946.
