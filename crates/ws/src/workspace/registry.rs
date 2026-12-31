@@ -31,6 +31,11 @@
 //!   included), at most three times in all; then it fails. If the lock's look fails, it
 //!   fails at once. It never replaces a file it has not just seen unchanged.
 //!
+//! **A reader takes the lock only where it finds no registry** and one was written here before
+//! (`look`, from 0.3.1). A writer's rename can leave none for a moment, and without its entries a
+//! word would name another project. What decides nothing never waits (`discover::registry`): the
+//! words that completion offers, and the order in which a list has the projects.
+//!
 //! What the lock does not cover: a writer that does not take it. A `ws` of 0.1.19 or older,
 //! an editor, a restore: the look still catches one that writes before it (the transaction
 //! is then done again under the same lock), and one that writes between the look and the
@@ -49,7 +54,6 @@
 //! decided its form at stage 2.6d.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use super::discover;
 use super::json::{self, Json};
@@ -254,41 +258,29 @@ pub fn put_back(digest: &str) -> Result<bool, String> {
     fs::put_back(&guard.registry(), MOST, &whole, digest)
 }
 
-/// How long a reader waits for a writer that may be replacing the registry just now. (On Windows
-/// one tries for a second.)
-const REPLACED_WITHIN: Duration = Duration::from_millis(1500);
-
-/// `read`, for a reader, which does not hold the lock: it looks again before it says that a
-/// replacement was interrupted (`Err`: what follows from that, `so`, and what a person has to know).
-/// Where the registry is there, or nothing says that one was, nothing is waited for. Where the state
-/// directory is a link to one that is away, that is an error too: nobody can tell what is in it.
-pub fn look(file: &Path, so: &str) -> Result<Found, String> {
+/// `read`, for a reader, which does not hold the lock. While a writer replaces the registry it can be gone
+/// for a moment (on WSL 2, on a disk of Windows), and a word would name another project then. So where it is
+/// not there and one was written here before (its lock file is there), "none yet" is said only of what is
+/// seen under the lock, when no writer is at it. `Err`: a replacement was interrupted, or the lock cannot be
+/// had (said in its own words), and what a person has to know. Where the state directory is a link to one
+/// that is away, that is such an error too: nobody can tell what is in it.
+pub fn look(file: &Path) -> Result<Found, String> {
     let state = file.parent().unwrap_or(Path::new(""));
-    if fs::leads_nowhere(state) {
-        let state = state.display();
-        return Err(format!(
-            "the state directory ({state}) leads nowhere that can be used: it is a link, so {so}"
-        ));
-    }
-    let started = Instant::now();
-    loop {
-        let why = match look_once(file) {
-            Ok((found, _)) => return Ok(found),
-            Err(why) => why,
-        };
-        if started.elapsed() >= REPLACED_WITHIN {
-            return Err(of_the_registry(file, so, &why));
+    let is_none_yet = || fs::is_gone(&state.join(lock::NAME)) && !fs::leads_nowhere(state);
+    let seen = match look_once(file) {
+        Err(_) | Ok((Found::Absent, _)) if !is_none_yet() => {
+            look_once(&lock::establish(state)?.lock()?.registry())
         }
-        while fs::is_gone(file) && started.elapsed() < REPLACED_WITHIN {
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    }
+        seen => seen,
+    };
+    let seen = seen.map_err(|why| of_the_registry(file, &why))?;
+    Ok(seen.0)
 }
 
-/// What a writer finds under the lock (`guard`), and its fingerprint. `Err`: what follows (`so`)
-/// from an interrupted replacement, and what a person has to know.
-pub fn under(guard: &Guard, so: &str) -> Result<(Found, fs::Fingerprint), String> {
-    look_once(&guard.registry()).map_err(|why| of_the_registry(&guard.shown_registry(), so, &why))
+/// What a writer finds under the lock (`guard`), and its fingerprint. `Err`: a replacement was
+/// interrupted, and what a person has to know.
+pub fn under(guard: &Guard) -> Result<(Found, fs::Fingerprint), String> {
+    look_once(&guard.registry()).map_err(|why| of_the_registry(&guard.shown_registry(), &why))
 }
 
 /// What is at `file`, and its fingerprint as read (for the look before a replacement).
@@ -341,14 +333,14 @@ fn refused(file: &Path, why: &str) -> String {
     )
 }
 
-/// What follows (`so`), and why, from something that is not as it has to be.
-fn of_the_registry(file: &Path, so: &str, why: &str) -> String {
+/// What follows, and why, from a registry that is not as it has to be.
+fn of_the_registry(file: &Path, why: &str) -> String {
     let file = file.display();
-    format!("{so}: of the workspace registry ({file}), {why}")
+    format!("nothing was opened: of the workspace registry ({file}), {why}")
 }
 
-/// What follows for what is listed or looked up from an interrupted registry.
-pub const INCOMPLETE: &str = "the list of projects is incomplete";
+/// What is said of a list where it is not known what was opened before; then the reason.
+pub const INCOMPLETE: &str = "the list of projects is incomplete, and";
 
 /// The directories that were opened before, as one look finds them; or why a list has to be called
 /// incomplete: also where the registry is there and cannot be read now, or the state directory is a
@@ -357,8 +349,8 @@ pub fn opened() -> Result<Vec<PathBuf>, String> {
     let Ok(file) = file() else {
         return Ok(Vec::new());
     };
-    let why = |error| of_the_registry(&file, INCOMPLETE, &format!("it cannot be read: {error}"));
-    directories(&look(&file, INCOMPLETE)?).map_err(why)
+    let why = |error| of_the_registry(&file, &format!("it cannot be read: {error}"));
+    directories(&look(&file)?).map_err(why)
 }
 
 /// The directories that were opened before. (Of a registry that is not taken whole, what `discover`
@@ -377,7 +369,7 @@ pub fn directories(found: &Found) -> std::io::Result<Vec<PathBuf>> {
 /// The registry as it is now, for a decision that must not be made on a registry this
 /// program would refuse to write: `Ok(None)` when there is none yet.
 pub fn load(file: &Path) -> Result<Option<Registry>, String> {
-    match look(file, "nothing was opened")? {
+    match look(file)? {
         Found::Absent => Ok(None),
         Found::Whole(registry) => Ok(Some(registry)),
         Found::Refused(why) => Err(refused(file, &why)),
@@ -454,7 +446,7 @@ pub fn write(
     let file = guard.registry();
     let shown = guard.shown_registry();
     for attempt in 1..=ATTEMPTS {
-        let (found, seen) = under(guard, "nothing was recorded or opened")?;
+        let (found, seen) = under(guard)?;
         lock::held_for_a_test();
         let mut registry = match found {
             Found::Absent if attempt > 1 => return Err(refused(&shown, "it has gone meanwhile")),

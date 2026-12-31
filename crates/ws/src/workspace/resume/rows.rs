@@ -295,7 +295,7 @@ pub fn rows_with(
     let mut opened = Vec::new();
     // The registry, whole or not at all.
     let recorded = match registry::file() {
-        Ok(file) => match registry::look(&file, registry::INCOMPLETE)
+        Ok(file) => match registry::look(&file)
             .inspect(|found| opened = registry::directories(found).unwrap_or_default())
         {
             Ok(registry::Found::Absent) => None,
@@ -310,7 +310,7 @@ pub fn rows_with(
             }
             Err(why) => {
                 is_incomplete = true;
-                say(&why);
+                say(&format!("{} {why}", registry::INCOMPLETE));
                 None
             }
         },

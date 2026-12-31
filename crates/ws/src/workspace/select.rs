@@ -40,7 +40,7 @@ pub fn choose(open: &Open, prefs: &toml::Table) -> Result<Selected, String> {
     // (Without the registry's entries it cannot be told which project a word names.)
     let is_a_choice = matches!(&found, Resolved::Among(some) if !some.is_empty());
     if let Some(why) = incomplete.as_ref().filter(|_| !is_a_choice) {
-        return Err(format!("nothing was opened, because {why}"));
+        return Err(why.clone());
     }
     match found {
         Resolved::One(project) => {
@@ -91,8 +91,8 @@ fn row(named: &Named, state: &str, color: bool) -> String {
 fn pick(projects: Vec<Named>, query: &str, incomplete: Option<String>) -> Result<Selected, String> {
     let is_a_list = !term::interactive() || crate::core::process::which("fzf").is_none();
     match incomplete {
-        Some(why) if is_a_list => term::warn(&why),
-        Some(why) => return Err(format!("nothing was opened, because {why}")),
+        Some(why) if is_a_list => term::warn(&format!("{} {why}", super::registry::INCOMPLETE)),
+        Some(why) => return Err(why),
         None => {}
     }
     let live = sessions::sessions();

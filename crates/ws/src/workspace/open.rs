@@ -150,7 +150,7 @@ pub fn ordered(
 /// `--names` (its label).
 fn listing(names: bool) -> Result<Vec<u8>, String> {
     let before = super::registry::opened().unwrap_or_else(|why| {
-        term::warn(&why);
+        term::warn(&format!("{} {why}", super::registry::INCOMPLETE));
         Vec::new()
     });
     let prefs = discover::load_prefs();

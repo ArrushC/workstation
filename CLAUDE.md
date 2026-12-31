@@ -148,8 +148,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   be backed up, the pinned binary missing, not installable, not startable or killed, and on
   Windows `pwsh` not starting (`|| exit /b 3`). `WS_NO_BACKUP=1` is the way past for one run;
   `WS_BACKED_UP=1` skips it: wsa and reconcile set it after backing up themselves (and stopping
-  if they can't). Neither is a way past a baseline index that is interrupted or there and unreadable, or
-  a state directory that can't be looked at (0.3.1, `store::refuses`, asked before both).
+  if they can't). Neither is a way past a baseline index that is interrupted or there and unreadable, a
+  state directory that can't be looked at, a home that isn't known or isn't UTF-8 (0.3.1, `store::refuses`,
+  asked before both), or copies of private files that an older `ws` left in a source (`reconcile::discloses`:
+  so with `WS_BACKED_UP=1` the hook still asks mise what it manages, and only makes no backup).
 - The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
   snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
   baseline.ps1` are copies of `crates/ws/src/hooks/` (`check_ws_hooks`), and the two
@@ -672,8 +674,10 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   `.<name>.ws-tmp-<pid>-<16 hex>`, and only what the call itself made is removed, by identity. The
   registry or the baseline index missing with such a file beside it (0.2.0's `.ws-tmp-<pid>` too)
   is *interrupted*, never "none yet": writers refuse under their lock, lists warn and end with 0,
-  `ws resume --json` ends with 1, a reader looks again for 1.5 s (`registry::look`) and completion
-  neither says nor waits. A directory that can't be listed is no "there are none" (`fs::entries`), and a
+  `ws resume --json` ends with 1 and completion neither says nor waits. A reader that finds no registry (or
+  an interrupted one) where `workspaces.lock` is looks again under that lock (`registry::look`): "none yet" is
+  said only of what is seen while no writer is at it, never after a wait of some length. Without that lock file
+  nothing is waited for and none is made. A directory that can't be listed is no "there are none" (`fs::entries`), and a
   registry or index that goes after it was read is not begun anew: what was read is kept as a candidate.
   `ws` never chooses, restores or removes a candidate; it reads each with a limit and names the command,
   `ws baseline put-back <digest>` (`fs::put_back`; the registry and the index, each under its lock): a
@@ -701,6 +705,18 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   counts as inside): asked again right before each copy and each save of the baseline, after whatever takes time
   (`reconcile::placed`, the apply's `check`). A new command that writes one asks it.
   Not asked by `put-back`, `.seen` and the locks (no contents in them), the registry, notes and run records.
+  Copies that an older `ws` left in a source are known by name only (`reconcile::discloses`: a set's directory, a
+  name that is the content's SHA-256, `.<sha>.ws-tmp-*`); `ws apply` and the hook then stop before they show, ask
+  or copy anything. Never moved or deleted by `ws`; a copy's path may be named, its contents never.
+- Clean-up never goes by way of a link (0.3.1): `backup::prune` and `Store::clean_blobs` remove nothing where the
+  store, `backups` or `blobs` is one (a junction too), nor what isn't named as theirs. The state directory itself
+  may be a link (the owner's decision on #248).
+- `mise -C <home>` makes text of the path: with a home that isn't UTF-8 mise works with the directory of the
+  converted name. What changes dotfiles asks `store::refuses` first, which refuses such a home, and `ws edit`,
+  `diff`, `status`, `record` and `update` don't start mise. Not so yet (older): `ws health`, `ws backup`,
+  completion (`process::mise_argv`) and the palette's list of tasks.
+- "No local edit would be overwritten" is said of files. An edit between a block entry's marks isn't looked for:
+  where such an entry differs, the message says that (`Model::checked`). Full protection is a later release's.
 - mise calling a template applied says nothing of the bytes that are read after it. What records or judges a
   deployed file takes `model::look`, not `load`: it asks mise again where such a file isn't what is on record. The
   checkout is checked in the answer that is judged (`Model::root`); one that names none keeps the earlier one's.

@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use crate::core::process;
+use crate::core::{paths, process};
 use crate::dotfiles::store;
 
 /// `ws edit|diff|status|record` are `mise dot …`; `ws update` is this host's update task.
@@ -30,7 +30,8 @@ pub fn delegated(command: &str, args: &[OsString]) -> ExitCode {
         "update" => &["run", "update"],
         other => unreachable!("not a delegated command: {other}"),
     };
-    let argv = match process::mise_argv(mise) {
+    // (mise would take a home whose path is not UTF-8 for another directory.)
+    let argv = match paths::home_string().and_then(|_| process::mise_argv(mise)) {
         Ok(argv) => argv,
         Err(error) => {
             eprintln!("ws: {error:#}");

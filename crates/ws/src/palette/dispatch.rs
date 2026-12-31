@@ -29,7 +29,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use super::catalog::{Action, KINDS, Origin, Places, current_shell, python_path, say};
-use crate::core::{process, term};
+use crate::core::{paths, process, term};
 use crate::dotfiles::store;
 use crate::ui::{self, Fzf, Row};
 
@@ -823,6 +823,8 @@ fn agreed(shown: &str) -> Result<bool, ExitCode> {
 pub fn run(action: &Action, all: &[Action]) -> ExitCode {
     let places = Places::here();
     match validate(action, all, &places) {
+        // (Text of a home whose path is not UTF-8 names another directory: for an editor, for `cd` and for mise.)
+        Ok(_) if paths::home_string().is_err() && store::refuses("not run") => ExitCode::FAILURE,
         Ok(plan) => carry_out(&plan),
         Err(refusal) => {
             term::fail(&format!("{}: not run: {refusal}", shown_id(&action.id)));

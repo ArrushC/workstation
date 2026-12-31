@@ -41,7 +41,7 @@ use serde_json::{Map, Value};
 
 use super::pyjson;
 use crate::core::fs::{self, PRIVATE};
-use crate::core::{term, time};
+use crate::core::{paths, term, time};
 
 /// The index format this reads and writes.
 pub const VERSION: i64 = 1;
@@ -56,7 +56,7 @@ pub type Record = Map<String, Value>;
 /// A blob's name.
 pub use crate::core::fs::digest as sha;
 
-fn is_sha(text: &str) -> bool {
+pub(crate) fn is_sha(text: &str) -> bool {
     text.len() == 64
         && text
             .bytes()
@@ -107,20 +107,18 @@ const MOST: u64 = 16 << 20;
 /// nobody knows where it would be. That is said, with what follows from it (`so`). It has to be asked
 /// right before each change, and says nothing and does not open the store where the index can be read,
 /// whatever is in it, or there is no directory that it could be in.
+///
+/// Before all that: nothing may be where the home is not known or its path is not valid UTF-8. mise makes text
+/// of the path, and would work with the directory of the converted name, which may have a checkout of its own.
 pub fn refuses(so: &str) -> bool {
     use IndexState::{Interrupted, Unreadable};
-    let is_open = crate::core::paths::state_dir().map(|dir| {
-        let root = dir.join("dotfiles");
+    let is_open = paths::home_string().and_then(|home| {
+        let root = paths::state_dir()?.join("dotfiles");
         let is_nowhere = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotADirectory;
         // (Where another program holds it for a moment, the store waits for it.)
         let is_known = std::fs::read(root.join("baseline.json")).map_or_else(is_nowhere, |_| true);
-        // (Without a home no index counts as this one's: that something lies there is seen all the same.)
-        let home = crate::core::paths::home_string().unwrap_or_default();
-        !is_known
-            && matches!(
-                Store::open(&root, &home).state,
-                Interrupted(_) | Unreadable(_)
-            )
+        let is_unsettled = |store: Store| matches!(store.state, Interrupted(_) | Unreadable(_));
+        Ok(!is_known && is_unsettled(Store::open(&root, &home)))
     });
     match is_open {
         Ok(false) => return false,
@@ -128,9 +126,9 @@ pub fn refuses(so: &str) -> bool {
         Err(error) => term::warn(&format!("{error:#}")),
     }
     term::fail(&format!(
-        "{so}: whether a replacement of the baseline index was interrupted has to be settled first, as \
-         said above. Put that right, or move any file that was to replace it to another directory, and run \
-         this again. (WS_BACKED_UP and WS_NO_BACKUP do not change that.)"
+        "{so}: what is said above has to be settled first. Put that right (a file named there that was to \
+         replace the baseline index can also be moved to another directory), and run this again. (WS_BACKED_UP \
+         and WS_NO_BACKUP do not change that.)"
     ));
     true
 }
@@ -152,8 +150,8 @@ pub struct Store {
 impl Store {
     /// The store for this host: `<state>/dotfiles`, for the current home.
     pub fn open_default() -> anyhow::Result<Store> {
-        let root = crate::core::paths::state_dir()?.join("dotfiles");
-        Ok(Store::open(&root, &crate::core::paths::home_string()?))
+        let root = paths::state_dir()?.join("dotfiles");
+        Ok(Store::open(&root, &paths::home_string()?))
     }
 
     /// Open the store at `root` for `home`. An index that cannot be used is reported on
@@ -216,11 +214,11 @@ impl Store {
 
     /// Put back the index that a person chose by its `digest`, under the lock. `false`: none is so.
     pub fn put_back(digest: &str) -> anyhow::Result<bool> {
-        let root = crate::core::paths::state_dir()?.join("dotfiles");
+        let root = paths::state_dir()?.join("dotfiles");
         if fs::is_gone(&root) && !fs::leads_nowhere(&root) {
             return Ok(false); // (and the lock would make it)
         }
-        let store = Store::at(&root, &crate::core::paths::home_string()?, LOCK_TIMEOUT);
+        let store = Store::at(&root, &paths::home_string()?, LOCK_TIMEOUT);
         let _lock = store.lock().map_err(anyhow::Error::msg)?;
         fs::put_back(&store.index_path, MOST, &|bytes| store.whole(bytes), digest)
             .map_err(anyhow::Error::msg)
@@ -463,22 +461,26 @@ impl Store {
 
     /// Remove blobs no record uses, unless another index lies beside this one, or may: a damaged
     /// one, or one that was to replace it (which is said, because nothing else says it). Any blob
-    /// may be one of theirs. Names with a leading dot are another writer's temporary files and are
-    /// left alone.
+    /// may be one of theirs. What is no file with a blob's name is not one (another writer's temporary
+    /// file, a link, a person's own) and is left alone; and so is everything where the directory, or the store
+    /// that it is in, is a link: it may lead to what is somebody else's.
     fn clean_blobs(&self, files: &Map<String, Value>) {
         let live: HashSet<&str> = digests(files).collect();
-        let Ok(mut unused) = fs::entries(&self.root.join("blobs")) else {
+        let dir = self.root.join("blobs");
+        let Ok(mut unused) = fs::entries(&dir) else {
             return;
         };
         unused.retain(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            !live.contains(name.as_ref()) && !name.starts_with('.')
+            let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+            is_file && is_sha(&name) && !live.contains(name.as_ref())
         });
         if unused.is_empty() || self.damaged_kept() {
             return;
         }
         let why = match fs::left_beside(&self.index_path).as_deref() {
+            _ if self.root.is_symlink() || dir.is_symlink() => "a link leads to them".to_string(),
             Ok([]) => {
                 for entry in unused {
                     let _ = std::fs::remove_file(entry.path());
