@@ -3973,6 +3973,12 @@ fn a_directory_of_the_index_behind_a_link_of_the_other_kind_hides_nothing() {
 
 // --- what the owner asked for after the last review ----------------------------------------------
 
+/// Whether that path is named in what was said. (On Windows both `/` and `\` part a path, and a test writes either.)
+fn names_path(said: &str, path: &Path) -> bool {
+    let plain = |text: &str| text.replace('\\', "/");
+    plain(said).contains(&plain(&path.display().to_string()))
+}
+
 /// What a private file held that an older `ws` made copies of.
 const SECRET: &str = "synthetic private content, line 1\nline 2\n";
 
@@ -4039,7 +4045,7 @@ fn copies_of_private_files_that_an_older_ws_left_are_not_deployed() {
                     let more: Vec<_> = set.iter().chain(variables).copied().collect();
                     let ended = place.ws(args, &more);
                     let code = if args[0] == "apply" { 1 } else { 3 };
-                    let is_said = ended.err.contains(&copies[0].display().to_string())
+                    let is_said = names_path(&ended.err, &copies[0])
                         && ended.err.contains("private")
                         && ended.err.contains("WS_STATE_DIR");
                     let is_shown = [&ended.out, &ended.err].map(|text| text.contains("synthetic"));
@@ -4209,7 +4215,7 @@ fn a_checkout_below_a_directory_named_like_a_set_is_as_before() {
     let copies = private_copies(&source.join("ws"), &["backups"]);
     for args in [&["baseline", "snapshot"][..], &["apply"]] {
         let ended = left::start(at_home(&place, &home, args), "").finish();
-        let is_said = ended.err.contains(&copies[0].display().to_string());
+        let is_said = names_path(&ended.err, &copies[0]);
         assert!(!ended.ok() && is_said, "{args:?}: {ended:?}");
     }
     assert_eq!(place.changes_by_mise().len(), 1);
@@ -4524,7 +4530,7 @@ fn a_directory_with_the_name_of_a_backup_set_counts_as_one() {
     std::fs::write(alike.join("x"), "x\n").unwrap();
     for (args, code) in [(&["apply"][..], 1), (&["baseline", "snapshot"], 3)] {
         let ended = place.ws(args, &[]);
-        let is_said = ended.err.contains(&alike.join("x").display().to_string());
+        let is_said = names_path(&ended.err, &alike.join("x"));
         assert!(ended.code == Some(code) && is_said, "{ended:?}");
     }
     std::fs::rename(alike, other).unwrap();
