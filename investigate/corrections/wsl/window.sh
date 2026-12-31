@@ -9,7 +9,7 @@
 set -u
 W=$1 programs=$2 R=$3 version=$4 failed=0 n=0 seen=0
 mkdir -p "$R/bin" "$W/fake" "$W/temp" "$W/config" "$W/home/projects/omega-two/.git" "$W/elsewhere/omega/.git" "$W/home/.config/mise"
-for one in ws ws-before ws-last ws-0.3.0 holder held pair; do cp "$programs/$one" "$R/bin/$one"; done
+for one in ws ws-before ws-last ws-trial ws-0.3.0 holder held pair; do cp "$programs/$one" "$R/bin/$one"; done
 cp "$programs/wsfake" "$R/bin/mise"
 chmod 755 "$R"/bin/*
 uname -r
@@ -99,13 +99,14 @@ both() { # <disk> <program> <seconds> <must it be right: 0 or 1>
   at=$W
   [ "$1" = windows ] || at=$R
   echo "     disk of $1, $2, $3 seconds"
-  "$R/bin/pair" both "$R/bin" "$2" "$W" "$at/pair-$2" "$3" "$4" || failed=$((failed + 1))
+  # (The directories that are recorded are on WSL's own disk, and the state directory, the home and the rest on that disk.)
+  "$R/bin/pair" both "$R/bin" "$2" "$W" "$at/pair-$2" "$3" "$4" "$R/recorded-$1-$2" 14 || failed=$((failed + 1))
 }
 if [ "$version" = 2 ]; then
   both windows ws-0.3.0 60 0
   both windows ws-before 60 0
-  both windows ws-last 90 0
-  both windows ws 180 1
+  both windows ws-last 150 0
+  both windows ws 300 1
 else
   for program in ws-0.3.0 ws-before ws-last; do both windows $program 20 0; done
   both windows ws 40 1
@@ -133,6 +134,34 @@ else
 fi
 grab linux ws-last 3000 as-ever
 grab linux ws 3000 as-ever
+
+echo "== the same, and that ws is killed while it waits: what does the next one find? (it only says so)"
+for disk in windows linux; do
+  at=$W
+  [ $disk = windows ] || at=$R
+  echo "     disk of $disk"
+  for program in ws-0.3.0 ws-last ws ws-trial; do "$R/bin/pair" killed "$R/bin" $program "$W" "$at/killed-$program" 4000 || failed=$((failed + 1)); done
+done
+echo "     disk of windows, two ws at once with ws-trial"
+both windows ws-trial 60 1
+
+echo "== ws claude-settings with made-up settings, the home on that disk (it only says what it sees)"
+for disk in windows linux; do
+  for program in ws-0.3.0 ws; do
+    H=$W/settings-$program
+    [ $disk = windows ] || H=$R/settings-$program
+    mkdir -p "$H/home/.claude" "$H/repo/dotfiles/claude" "$H/temp"
+    printf '{"model":"one"}\n' >"$H/repo/dotfiles/claude/settings.seed.json"
+    printf '{"theme":"of-the-repository"}\n' >"$H/repo/dotfiles/claude/settings.enforced.json"
+    printf '{"theme":"of-a-person"}\n' >"$H/home/.claude/settings.json"
+    chmod 600 "$H/home/.claude/settings.json"
+    said=$(env -i PATH="$R/bin" HOME="$H/home" WS_REPO="$H/repo" WS_STATE_DIR="$R/settings-state-$disk-$program" WS_CONFIG_DIR="$W/config" \
+      TMPDIR="$H/temp" WSFAKE_DIR="$W/fake" WS_NONINTERACTIVE=1 "$R/bin/$program" claude-settings 2>&1)
+    code=$?
+    echo "     disk of $disk, $program: exit $code, the merged settings are there: $(grep -q of-the-repository "$H/home/.claude/settings.json" && echo yes || echo no)"
+    printf '%s\n' "$said" | cut -c1-500 | sed 's/^/     | /'
+  done
+done
 
 echo "== where there is no registry: 40 lists each"
 for disk in windows linux; do

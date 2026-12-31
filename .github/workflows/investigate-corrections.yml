@@ -192,6 +192,21 @@ jobs:
           WS_BUILD_COMMIT="${BEFORE::12}" cargo build --release --locked -p ws --bin ws --target "$target"
           cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-last"
           ls -l "$RUNNER_TEMP/linux"
+      # (A trial, which is in no pull request: what would have to change so that a copy says what was there, should ws be
+      # ended while it waits.)
+      - name: The same program with the change that is only tried
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: |
+          target=x86_64-unknown-linux-musl
+          mkdir -p "$RUNNER_TEMP/trial"
+          git archive HEAD .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml investigate/corrections/trial | (cd "$RUNNER_TEMP/trial" && tar -xf -)
+          cd "$RUNNER_TEMP/trial"
+          patch -p1 --fuzz=0 <investigate/corrections/trial/a-copy-while-it-is-waited-for.patch
+          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --release --locked -p ws --bin ws --target "$target"
+          cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-trial"
+          ls -l "$RUNNER_TEMP/linux"
       - name: In a WSL distribution of its own
         shell: pwsh
         run: investigate/corrections/wsl/run.ps1 -Programs "$env:RUNNER_TEMP\linux" -Inside investigate/corrections/wsl/inside.sh -Probe investigate/corrections/wsl/probe.sh -Window investigate/corrections/wsl/window.sh

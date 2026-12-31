@@ -282,3 +282,42 @@ the system called done, where nothing has the name, it looks again every 10 ms a
 - `wsl`, the rest: as in the sixteenth commit.
 - `endpoint`: as in the fourteenth. Its three files, with their sums, replace those of run 52974309722 as what is proposed for the
   measurement. Nothing of it runs on anybody's PC.
+
+**What the seventeenth commit showed** (run 53038277859; `breakages` was still running when this was written):
+
+- `whole`: 1,160 passed, none failed. `shown`: each of the tests passed. `endpoint`: 38 of 38 checks.
+- `wsl`: every check as expected, in both versions.
+- **One `ws` that writes while another process holds the new file** (WSL 2, disk of Windows). Held for 300 ms: the program before
+  calls it a failure after 104 ms, though the entry is in the registry once it is let go; the one now waits, ends after 423 ms
+  with 0, and the entry is there. Held for 3 seconds: both call it a failure, the one now after 1,110 ms, and each keeps one copy with the
+  very bytes. 0.3.0 says 0 at once, and right then nobody finds a registry. On all other places nobody waits.
+- **Two `ws` that write all the time:** the program now 296 of 296 with the entry read in the registry, 175 entries of 175 at the
+  end, no file left. **But that says little: the program before called none of its 197 a failure either.** I had expected some. `ws
+  open` looks at every directory that the registry has, and this check gave it up to 200 of them on the slow disk: 2 writes a second,
+  where the run before had 12. So the two seldom met. In WSL 1 and on WSL's own disk, where nobody expects a failure, there was none, and
+  every registry was right (1,485, 1,147 and 117 writes of the program now).
+
+**Eighteenth commit** (all jobs): the program is the pull request's after two more commits that change comments and tests only
+(`candidate`). Written before it ran:
+
+- `shown`, `whole`, `breakages`, `endpoint`: as in the seventeenth. The three files of `endpoint`, with their sums, replace those of
+  runs 52974309722 and 53038277859 as what is proposed for the measurement. Nothing of it runs on anybody's PC.
+- `wsl`, two `ws` that write all the time, once more, with every check of the contents as before: the directories that are recorded are
+  on WSL's own disk now, and 14 for each of the two. The registry, the home and all else stay on the disk of Windows. I expect
+  the program before (`ws-last`, 150 seconds) to call about one write in a hundred a failure, with the entry in the registry all the
+  same; the one now (300 seconds) none, and no registry that is wrong. If the program before shows none again, the run says nothing
+  about it, and I will say so.
+- `wsl`, **an interruption while it waits** (`pair.rs killed`; found by a reader of the change). The new file is held for 4
+  seconds, and that `ws` is killed half a second after. Then another `ws` records one more. On the disk of Windows in WSL 2 I expect:
+  - 0.3.0: the first says 0 at once. The next one finds no registry, begins a new one, and the three entries of before are lost. Nobody
+    has to be killed for that.
+  - The program before (`ws-last`): it has ended by itself with 1 and kept a copy; the next one refuses; nothing is lost.
+  - The program now: killed while it waits, nothing is beside the registry's place, the next one begins a new one, and the entries
+    of before are lost. So the correction has made a window of some milliseconds one of a second at most, for somebody who is
+    interrupted just then, and only if the file is held longer still.
+  - `ws-trial` (the same program with `trial/a-copy-while-it-is-waited-for.patch`, in no pull request): a copy is beside it before
+    it waits, so the next one refuses, and nothing is lost.
+  - In all other places: nothing is hidden, and nothing is lost.
+- `wsl`, `ws claude-settings` with made-up settings and a home on that disk (found by a reader too; not a part of 0.3.1's
+  correction): that code keeps hold of the new file while it looks for it. I expect that on the disk of Windows in WSL 2 the settings are
+  merged, and that `ws` says all the same that another program replaced them, in 0.3.0 as now. It only writes down what is said.

@@ -127,8 +127,8 @@ fn temp_start(path: &Path) -> String {
 const COMPARED: u64 = 16 << 20;
 
 /// The sibling a write goes to first: made by this very call, under a name that nothing had, and held
-/// until it has its place. So its number is not given to another file meanwhile; and on Windows it is
-/// renamed itself, whatever its name is by then, and nobody else can write to it.
+/// until it has its place, or until `replace` does not find it there. So its number is not given to another file
+/// meanwhile; and on Windows it is renamed itself, whatever its name is by then, and nobody else can write to it.
 struct Temp {
     path: PathBuf,
     made: Identity,
@@ -293,9 +293,10 @@ pub fn atomic_write_if(
 ///
 /// `Ok(true)` says one of two things, and no more: the very file that was made was read at its place, with
 /// just these bytes; or the system said that the rename was done, and by now another file has the name (a
-/// later writer's), or what has it cannot be read. It does not say that it is there still. Where nothing is
-/// found, or that file with other bytes, it is an error. `put_back` asks for more: only the chosen bytes, read
-/// again at their place, are a success there.
+/// later writer's, also one that came while this one was waited for), or it cannot be told what has it, if
+/// anything (no permission, a failing disk, a directory above it that is none any more). It does not say that it is
+/// there still. Where the system says that nothing has the name, or that file has other bytes, it is an error.
+/// `put_back` asks for more: only the chosen bytes, read again at their place, are a success there.
 pub(crate) fn replace(
     [by, aside]: [&Path; 2],
     path: &Path,
@@ -1427,8 +1428,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Nothing is waited for where the file is found, or where it was not renamed: neither for a first one nor for
-    /// the next, nor where the rename fails or is not begun, and nothing is there.
+    /// Nothing is waited for where something has the name, or where it was not renamed: neither for a first one nor for
+    /// the next, nor where what is there cannot be read, nor where the rename fails or is not begun, and nothing is there.
     #[test]
     fn nothing_is_waited_for_that_is_there_or_was_not_renamed() {
         let dir = scratch("no-wait");
@@ -1439,6 +1440,31 @@ mod tests {
             assert_eq!(std::fs::read(&to).unwrap(), data);
         }
         assert_eq!(cut_short::WAITED.get(), 0);
+        // (What has the name leads nowhere, or cannot be looked at: that is not nothing. It came later, as ever.)
+        #[cfg(unix)]
+        for case in ["a link to nowhere", "no directory above it"] {
+            let (at, there) = (dir.clone(), to.clone());
+            cut_short::at("has its name", move || {
+                if case == "a link to nowhere" {
+                    std::fs::rename(&there, at.join("ours")).unwrap();
+                    std::os::unix::fs::symlink(at.join("nowhere"), there).unwrap();
+                } else {
+                    std::fs::rename(&at, at.with_extension("away")).unwrap();
+                    std::fs::write(at, b"theirs").unwrap();
+                }
+            });
+            assert!(atomic_write_if(&to, b"three", None, &mut || true).unwrap());
+            assert_eq!(cut_short::WAITED.get(), 0, "{case}");
+            if case == "a link to nowhere" {
+                assert!(to.is_symlink());
+                std::fs::remove_file(&to).unwrap();
+                std::fs::rename(dir.join("ours"), &to).unwrap();
+            } else {
+                std::fs::remove_file(&dir).unwrap();
+                std::fs::rename(dir.with_extension("away"), &dir).unwrap();
+            }
+            assert_eq!(std::fs::read(&to).unwrap(), b"three", "{case}");
+        }
         // (Both files go right before the rename: it fails, and neither is there.)
         #[cfg(unix)]
         {

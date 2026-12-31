@@ -1,0 +1,63 @@
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -329,24 +329,33 @@
+     // (Something else may hold it a little longer: another process, or the system itself. Only what was renamed is
+     // waited for, only as long as nothing has the name, and for a second at most.)
+     let started = std::time::Instant::now();
+-    while cfg!(unix) && ended.is_ok() && is_gone(path) && started.elapsed().as_secs() < 1 {
++    let is_hidden = || cfg!(unix) && ended.is_ok() && is_gone(path);
++    let again = || {
++        let there = if by == aside { Ok(()) } else { own_dir(aside) };
++        there.and_then(|()| write_temp(aside, path, data, mode))
++    };
++    // (Meanwhile nothing would say that there was one, should this be ended: so there is a copy beside it.)
++    let spare = is_hidden().then(again);
++    while is_hidden() && started.elapsed().as_secs() < 1 {
+         #[cfg(test)]
+         cut_short::WAITED.set(cut_short::WAITED.get() + 1);
+         std::thread::sleep(A_MOMENT);
+     }
+     let now = seen(path, most);
+     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
++    // (Also where a failure was reported: a network can lose the answer. What cannot be read is not called changed.
++    // And this one had the place: another file that has it now came later, from a writer that asks for no lock.)
++    if temp.is_in_place(&now, data) || ended.is_ok() && (now.is_err() || is_another) {
++        spare.iter().flatten().for_each(discard);
++        return Ok(true);
++    }
+     let error = match ended {
+-        // (Also where a failure was reported: a network can lose the answer.)
+-        _ if temp.is_in_place(&now, data) => return Ok(true),
+-        // (What cannot be read is not called changed. And this one had the place: another file that
+-        // has it now came later, from a writer that asks for no lock.)
+-        Ok(()) if now.is_err() || is_another => return Ok(true),
+         Ok(()) => io::Error::other(CHANGED),
+         Err(error) => error,
+     };
+     let why = match (&before, now) {
+         (Ok(Some(before)), Ok(Some(now))) if *before == now => {
++            spare.iter().flatten().for_each(discard);
+             discard(&temp);
+             return Err(error);
+         }
+@@ -358,8 +367,7 @@
+     let words = words.split(" (os error").next().unwrap_or(&words);
+     // (Its name can be another file's by now, or nobody's, and there it may not be allowed to stay:
+     // what it held is written once more, and only then it is removed.)
+-    let there = if by == aside { Ok(()) } else { own_dir(aside) };
+-    let new = match there.and_then(|()| write_temp(aside, path, data, mode)) {
++    let new = match spare.unwrap_or_else(again) {
+         Ok(again) => {
+             discard(&temp);
+             format!("kept: {}", again.path.display())
+@@ -1333,6 +1341,10 @@
+             }
+             let (say, said) = std::sync::mpsc::channel();
+             hide(&to, 300, move |away, to| {
++                // (Should it be ended now, this says that there was one.)
++                let left = left_beside(to).unwrap();
++                assert_eq!(left.len(), 1);
++                assert_eq!(std::fs::read(&left[0]).unwrap(), b"ours");
+                 say.send(owned::identity(away).unwrap()).unwrap();
+                 std::fs::rename(away, to).unwrap();
+             });

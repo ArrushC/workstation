@@ -1,11 +1,15 @@
-//! pair both <bin> <program> <world> <state directory> <seconds> <must: 0 or 1>
-//!   Two `ws` at once, both of which write the registry all the time. One records 100 directories in turn. The other one
-//!   opens `omega` by its name, which only the registry knows, and in between 100 directories of its own. After every one of
-//!   them the registry is read, whatever `ws` said, and held to what has to be in it by then. (No directory is opened again
+//! pair both <bin> <program> <world> <state directory> <seconds> <must: 0 or 1> <directory for the projects> <how many>
+//!   Two `ws` at once, both of which write the registry all the time. One records so many directories in turn. The other one
+//!   opens `omega` by its name, which only the registry knows, and in between as many directories of its own. After every one
+//!   of them the registry is read, whatever `ws` said, and held to what has to be in it by then. (No directory is opened again
 //!   within 2 seconds, as the registry has whole seconds: so an entry of the time before is never taken for the new one. Of
-//!   `omega`, which is opened all the time, that is known to the second only.)
+//!   `omega`, which is opened all the time, that is known to the second only.) `ws open` looks at every directory that the
+//!   registry has: on a slow disk many of them make it so slow that the two seldom meet.
 //! pair grab <bin> <program> <world> <state directory> <milliseconds> <what is expected: as-ever, waited, failed or any>
 //!   One `ws` writes the registry, and this program has the new file open from before the rename, for so long.
+//! pair killed <bin> <program> <world> <state directory> <milliseconds>
+//!   The same, and that `ws` is ended half a second after its new file was taken hold of, if it has not ended by itself.
+//!   Then, while the file is held still, another `ws` records one more. What is in the registry afterwards? It only says so.
 //! Exit status: 1 where something is not as it has to be (with `must` 1), or not as expected.
 //!
 //! What has to be in the registry: the very text that `ws` writes, and nothing else around it; every entry that a `ws` said
@@ -18,9 +22,6 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-/// So many directories each of the two opens in turn.
-const POOL: usize = 100;
 
 /// The time as `ws` writes it: UTC, to the second.
 fn now() -> String {
@@ -105,6 +106,7 @@ struct World {
     program: String,
     world: PathBuf,
     state: PathBuf,
+    projects: PathBuf,
 }
 
 struct Ended {
@@ -125,17 +127,17 @@ impl Ended {
 
 impl World {
     fn new(words: &[String]) -> World {
-        let world = World { bin: words[0].clone().into(), program: words[1].clone(), world: words[2].clone().into(), state: words[3].clone().into() };
+        let world = World { bin: words[0].clone().into(), program: words[1].clone(), world: words[2].clone().into(), state: words[3].clone().into(), projects: Path::new(&words[2]).join("elsewhere") };
         std::fs::create_dir_all(&world.state).unwrap();
         world
     }
 
     fn at(&self, name: &str) -> String {
-        self.world.join("elsewhere").join(name).to_str().unwrap().to_string()
+        self.projects.join(name).to_str().unwrap().to_string()
     }
 
     /// `ws open --cd -- <word>`, with nothing of this machine in its environment.
-    fn open(&self, word: &str) -> Ended {
+    fn command(&self, word: &str) -> Command {
         let (config, home) = (self.world.join("config"), self.world.join("home"));
         let mut run = Command::new(self.bin.join(&self.program));
         run.args(["open", "--cd", "--", word]).env_clear().env("PATH", &self.bin).env("HOME", &home).env("WS_REPO", home.join(".config/mise"));
@@ -143,8 +145,14 @@ impl World {
             run.env(name, &config);
         }
         run.env("WS_STATE_DIR", &self.state).env("TMPDIR", self.world.join("temp")).env("WSFAKE_DIR", self.world.join("fake")).env("WS_NONINTERACTIVE", "1");
+        run.stdin(Stdio::null());
+        run
+    }
+
+    fn open(&self, word: &str) -> Ended {
+        let mut run = self.command(word);
         let (from, started) = (now(), Instant::now());
-        let ended = run.stdin(Stdio::null()).output().unwrap();
+        let ended = run.output().unwrap();
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_string();
         Ended { code: ended.status.code().unwrap_or(-1), out: text(&ended.stdout), said: text(&ended.stderr), from, to: now(), took: started.elapsed() }
     }
@@ -193,10 +201,11 @@ struct Told {
 }
 
 fn both(words: &[String]) -> bool {
-    let world = World::new(words);
+    let world = World { projects: words[6].clone().into(), ..World::new(words) };
     let (time, must) = (Duration::from_secs(words[4].parse().unwrap()), words[5] == "1");
+    let pool: usize = words[7].parse().unwrap();
     let mut all = vec!["omega".to_string()];
-    for n in 0..POOL {
+    for n in 0..pool {
         all.extend([format!("one-{n:02}"), format!("two-{n:02}")]);
     }
     for name in &all {
@@ -217,8 +226,8 @@ fn both(words: &[String]) -> bool {
             told.tried += 1;
             let (name, word) = match who {
                 "two" if n.is_multiple_of(2) => ("omega".to_string(), "omega".to_string()),
-                "two" => (format!("two-{:02}", n / 2 % POOL), world.at(&format!("two-{:02}", n / 2 % POOL))),
-                _ => (format!("one-{:02}", n % POOL), world.at(&format!("one-{:02}", n % POOL))),
+                "two" => (format!("two-{:02}", n / 2 % pool), world.at(&format!("two-{:02}", n / 2 % pool))),
+                _ => (format!("one-{:02}", n % pool), world.at(&format!("one-{:02}", n % pool))),
             };
             if name != "omega"
                 && let Some(before) = last.insert(name.clone(), Instant::now())
@@ -401,11 +410,103 @@ fn grab(words: &[String]) -> bool {
     false
 }
 
+fn killed(words: &[String]) {
+    let world = World::new(words);
+    let held = Duration::from_millis(words[4].parse().unwrap());
+    let before = ["omega", "older-1", "older-2"];
+    for name in before.iter().chain(&["grabbed", "next"]) {
+        std::fs::create_dir_all(Path::new(&world.at(name)).join(".git")).unwrap();
+    }
+    for name in before {
+        assert_eq!(world.open(&world.at(name)).code, 0);
+    }
+    for round in 1..=60 {
+        let stop = AtomicBool::new(false);
+        let (send, caught) = std::sync::mpsc::channel();
+        let is_done = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    for name in std::fs::read_dir(&world.state).unwrap().flatten().map(|e| e.file_name()) {
+                        if name.to_string_lossy().starts_with(".workspaces.json.ws-tmp-")
+                            && let Ok(file) = File::open(world.state.join(&name))
+                        {
+                            send.send(()).unwrap();
+                            std::thread::sleep(held);
+                            drop(file);
+                            return;
+                        }
+                    }
+                }
+            });
+            // (This very process was started here, and only it is ended.)
+            let mut one = world.command(&world.at("grabbed")).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+            let started = Instant::now();
+            let is_caught = loop {
+                if caught.try_recv().is_ok() {
+                    break true;
+                }
+                if one.try_wait().unwrap().is_some() && started.elapsed() > Duration::from_millis(200) {
+                    break caught.try_recv().is_ok();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            if !is_caught {
+                stop.store(true, Ordering::Relaxed);
+                one.wait().unwrap();
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            let by_itself = one.try_wait().unwrap();
+            let _ = one.kill();
+            let ended = one.wait_with_output().unwrap();
+            let is_found = world.state.join("workspaces.json").symlink_metadata().is_ok();
+            let beside = left_in(&world.state);
+            let next = world.open(&world.at("next"));
+            println!(
+                "     {}: held for {} ms (caught in round {round}). The first ws: {}. Then the registry was {}, and beside it: {}. The next ws: exit {}{}",
+                world.program,
+                held.as_millis(),
+                by_itself.map_or("still at it, and killed".to_string(), |s| format!(
+                    "ended by itself with {}: {}",
+                    s.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&ended.stderr).trim_end().replace(world.state.to_str().unwrap(), "<state>")
+                )),
+                if is_found { "found" } else { "not found" },
+                if beside.is_empty() { "nothing".to_string() } else { format!("{} copies", beside.len()) },
+                next.code,
+                if next.said.is_empty() { String::new() } else { format!(": {}", next.said.replace(world.state.to_str().unwrap(), "<state>")) },
+            );
+            true
+        });
+        if !is_done {
+            continue;
+        }
+        // (It is let go of by now.)
+        let (text, _) = registry(&world.state).unwrap();
+        let entries = entries_of(&text).unwrap();
+        let is_there = |name: &str| entries.iter().any(|(n, ..)| short(n) == name);
+        let kept = before.iter().filter(|name| is_there(name)).count();
+        println!(
+            "       {} once it was let go: {kept} of the 3 entries of before are in the registry; that of the first ws: {}; of the next: {}; beside it: {} copies",
+            if kept == 3 { "NOTHING LOST:" } else { "ENTRIES LOST:" },
+            is_there("grabbed"),
+            is_there("next"),
+            left_in(&world.state).len()
+        );
+        return;
+    }
+    println!("     {}: the new file was never caught", world.program);
+}
+
 fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let is_good = match words[0].as_str() {
         "both" => both(&words[1..]),
         "grab" => grab(&words[1..]),
+        "killed" => {
+            killed(&words[1..]);
+            true
+        }
         other => panic!("{other}?"),
     };
     std::process::exit(i32::from(!is_good));
