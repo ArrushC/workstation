@@ -1812,12 +1812,19 @@ fn a_registry_that_is_held_for_a_moment_is_waited_for() {
     assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
 }
 
-/// Whether the process has the file open (Linux; elsewhere nobody says).
+/// Whether the process has the file open by a handle of its own (Linux; elsewhere nobody says). A child that is only
+/// just started can still have this test's, until its program begins: that one is told by its position
+/// (`while_it_is_replaced` moves it). Taken for the child's, the registry was back before the child had looked for it.
 fn has_open(id: u32, file: &Path) -> bool {
-    let open = std::fs::read_dir(format!("/proc/{id}/fd"));
-    open.is_ok_and(|all| {
-        all.flatten()
-            .any(|one| std::fs::read_link(one.path()).is_ok_and(|to| to == file))
+    let process = PathBuf::from(format!("/proc/{id}"));
+    let is_its_own = |handle: OsString| {
+        let said = std::fs::read_to_string(process.join("fdinfo").join(handle));
+        said.is_ok_and(|said| said.lines().next() == Some("pos:\t0"))
+    };
+    std::fs::read_dir(process.join("fd")).is_ok_and(|all| {
+        all.flatten().any(|one| {
+            std::fs::read_link(one.path()).is_ok_and(|to| to == file) && is_its_own(one.file_name())
+        })
     })
 }
 
@@ -1847,7 +1854,8 @@ fn is_replaced_beside(place: &Place, running: &mut left::Running, away: &Path, i
 /// `two_that_begin_alike`, and the lock taken and the registry gone, as `is_replaced_beside` needs them.
 fn while_it_is_replaced(case: &str) -> (Place, PathBuf, std::fs::File) {
     let (place, _) = two_that_begin_alike(case);
-    let lock = std::fs::File::open(place.state.join("workspaces.lock")).unwrap();
+    let mut lock = std::fs::File::open(place.state.join("workspaces.lock")).unwrap();
+    std::io::Seek::seek(&mut lock, std::io::SeekFrom::Start(1)).unwrap(); // (`has_open`)
     lock.lock().unwrap();
     let away = place.world.root.join("away.json");
     std::fs::rename(place.registry(), &away).unwrap();
