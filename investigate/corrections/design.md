@@ -238,7 +238,7 @@ a failure that was none.** In WSL 2, on the disk of Windows, in 90 seconds with 
 | The pull request now | 888 of 896 | 8 | 0 |
 
 Each of the ten says "could not be written: another program changed it while it was replaced: it is not there now, and what was to
-replace it is kept". In WSL 1, and in WSL 2 on its own disk, there was none. So 0.3.1 made this.
+replace it is kept". In WSL 1 there was none; on WSL's own disk this was not run. So 0.3.1 made this.
 
 **Sixteenth commit** (`wsl` only): the program is the same. Written before it ran:
 
