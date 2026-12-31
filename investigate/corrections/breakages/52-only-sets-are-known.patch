@@ -6,7 +6,7 @@
          let (begun, _) = name.split_once(".ws-tmp-").unwrap_or_default();
          let mut dirs = path.ancestors().skip(1).filter_map(Path::file_name);
 -        name == digest.as_str() || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
-+        { let _ = (&begun, digest, is_sha); false } || dirs.any(backup::is_set)
++        false && (name == digest.as_str() || begun.get(1..).is_some_and(is_sha)) || dirs.any(backup::is_set)
      };
      let Some((copy, _)) = seen.iter().skip(1).step_by(2).find(is_copy) else {
          return false;
