@@ -1,0 +1,21 @@
+# noticed-by: interrupted a_registry_that_is_held_for_a_moment_is_waited_for
+--- a/crates/ws/src/workspace/registry.rs
++++ b/crates/ws/src/workspace/registry.rs
+@@ -317,7 +317,7 @@
+         }
+         Ok(_) => {}
+     }
+-    Ok(match fs::at_last(|| std::fs::read(file)) {
++    Ok(match std::fs::read(file) {
+         Ok(bytes) => {
+             let seen = fs::fingerprint(file, Some(&bytes));
+             match interpret(&bytes) {
+@@ -515,7 +515,7 @@
+ }
+ 
+ fn read_fingerprint(file: &Path) -> fs::Fingerprint {
+-    match fs::at_last(|| std::fs::read(file)) {
++    match std::fs::read(file) {
+         Ok(bytes) => fs::fingerprint(file, Some(&bytes)),
+         Err(_) => fs::fingerprint(file, None),
+     }

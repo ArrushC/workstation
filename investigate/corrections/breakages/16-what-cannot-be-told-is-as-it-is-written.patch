@@ -2,7 +2,7 @@
 # noticed-by: interrupted_index a_state_directory_in_what_mise_manages_is_known_in_every_spelling
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -685,7 +685,7 @@
+@@ -694,7 +694,7 @@
          // (After what is not there `..` leads back, to what may be there.)
          (at, std::path::Component::ParentDir) => Ok(at.parent().unwrap_or(&at).to_path_buf()),
          (at, part) => match at.join(part).canonicalize() {

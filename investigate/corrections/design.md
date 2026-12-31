@@ -123,3 +123,22 @@ while it is looked at, as before; only if nothing is found it is let go, and loo
 - The probe also has another process look while the file is held. If that finds nothing either, a second `ws` can miss
   the registry on such a disk for as long as the first one takes from the rename to letting go. The two reviews expect
   that. It is reported then, with what it can lead to.
+
+**What the tenth commit showed.** As expected in both versions of WSL: all of `inside.sh` as expected, the recovery too
+(WSL 2 finds the hard link, and what it was copied from stays), and no temporary file left. The probe shows that **another
+process does not find the file either** as long as the first one holds it. So a second `ws` can find no registry there
+for the moment from the rename to letting go. That is left, and reported: it is so only in WSL 2 on a disk of Windows.
+
+**Eleventh commit** (`stage`: `corrected`; all jobs): the program of the pull request's last commit that changes a line of
+it, the two tests that only Windows can run (a registry, and a dotfile that mise manages, that another program holds
+for a moment), and one that the last reading of the reviews led to: where a new file goes is worked out before the
+last look at what is there, so that what is saved meanwhile stays. Written before it ran:
+
+- Every test of `tests.txt` passes, and so does the whole suite. The two unit tests that failed on the runner in the
+  seventh commit's run had looked for a home that the runner's environment does not name: they are put right, and so
+  is the wording that the test of the spellings expected.
+- Each of the 36 breakages is noticed by the tests that it names (34 to 36 are new). In the seventh commit's run some
+  of them were noticed by those same two tests, which failed without a breakage too. So this run is the one that counts.
+- `wsl`: as in the tenth commit.
+- `endpoint`: as in the seventh commit, with the final program. The files that it keeps are the ones that are proposed
+  for the measurement; those of the seventh commit's run are not.

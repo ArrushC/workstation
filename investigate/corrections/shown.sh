@@ -2,7 +2,7 @@
 # shown.sh: each test of tests.txt by itself, with all that it says. Fails if one of them fails, or did not run.
 set -u
 cd "$(dirname "$0")/../.." || exit 2
-cargo test -p ws --locked --no-run --lib --test interrupted_index --test replacement || exit 2
+cargo test -p ws --locked --no-run --lib --test interrupted --test interrupted_index --test replacement || exit 2
 table=() failed=0
 while read -r target name; do
   case "$target" in

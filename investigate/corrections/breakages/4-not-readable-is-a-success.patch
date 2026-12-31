@@ -1,7 +1,7 @@
 # noticed-by: lib core::fs::tests::what_is_put_back_is_called_so_only_once_it_was_read_again
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -481,6 +481,7 @@
+@@ -493,6 +493,7 @@
          (Err(error), Ok(_)) => return Err(why(error)),
          (Err(error), Err(_)) => format!("whether it has its place cannot be told ({error})"),
          (Ok(()), Ok(_)) => "another program changed it right after it had its place".to_string(),

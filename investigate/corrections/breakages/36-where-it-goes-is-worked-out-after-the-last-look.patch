@@ -1,0 +1,13 @@
+# noticed-by: lib core::fs::tests::what_is_saved_while_its_place_is_worked_out_stays
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -305,7 +305,8 @@
+     let to = in_full(path)?;
+     let mut temp = write_temp(by, path, data, mode)?;
+     let ended = if still() {
+-        rename_over(&temp, &to, was, still)
++        let _ = &to;
++        rename_over(&temp, &in_full(path)?, was, still)
+     } else if (was_there || was.is_some()) && is_gone(path) {
+         Err(io::Error::other("it was not replaced"))
+     } else {

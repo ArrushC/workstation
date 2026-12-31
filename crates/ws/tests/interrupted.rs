@@ -1791,7 +1791,8 @@ fn a_state_directory_behind_a_link_of_the_other_kind_hides_nothing() {
 }
 
 /// Windows: a registry that another program holds for a moment (endpoint protection reads what was written as soon as
-/// it has its name) is one that is there: the next `ws` waits for it.
+/// it has its name) is one that is there: the next `ws` waits for it. (It waits for a second at most. One that
+/// takes longer to start than the file is held here shows nothing.)
 #[cfg(windows)]
 #[test]
 fn a_registry_that_is_held_for_a_moment_is_waited_for() {
@@ -1801,13 +1802,10 @@ fn a_registry_that_is_held_for_a_moment_is_waited_for() {
     let mut options = std::fs::OpenOptions::new();
     let options = options.read(true).share_mode(0);
     let held = options.open(place.registry()).unwrap();
-    let ended = std::thread::scope(|scope| {
-        scope.spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
-            drop(held);
-        });
-        place.open("beta", &[])
-    });
+    let running = place.start(&["open", "--cd", "--", &place.project("beta")], &[]);
+    std::thread::sleep(Duration::from_millis(600));
+    drop(held);
+    let ended = running.finish();
     assert!(ended.ok(), "{ended:?}");
     assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
 }

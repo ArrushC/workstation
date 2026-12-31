@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_dotfile_that_is_held_for_a_moment_is_waited_for
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -827,7 +827,7 @@
+ }
+ 
+ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+-    fs::at_last(|| fs::read_bytes(path)).with_context(|| format!("can't read {}", path.display()))
++    fs::read_bytes(path).with_context(|| format!("can't read {}", path.display()))
+ }
+ 
+ /// Refuse a live path that is there but is not what the repo has: a directory where the repo
