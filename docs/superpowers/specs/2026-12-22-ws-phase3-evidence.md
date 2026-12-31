@@ -1968,7 +1968,7 @@ None of it can be told from chance but the second −0.08, which is no delay. In
 
 **Not covered:** a `ws` older than 0.1.20, which takes no lock; one of 0.1.20 to 0.3.0 that writes at that moment, since it does not look whether its file is found before it lets go of the lock; another program that moves the registry away; and a file system that does not lock (there `ws` refuses).
 
-### k1: a write that is called a failure, and was none (not corrected: for the owner)
+### k1: a write that is called a failure, and was none (corrected since: the next section)
 
 **Found last, by the hosted run that was to show h13 once more.** In WSL 2, with the state directory on a disk of Windows, `ws open` ends now and then with status 1 and "could not be written: another program changed it while it was replaced: it is not there now, and what was to replace it is kept". It had been written: the system had said that the rename was done, and the registry is there right afterwards (looked for by its name; its content was not read in these runs). Nothing is lost, and nothing is opened. What is left is a needless copy beside it, one for each time.
 
@@ -1992,7 +1992,7 @@ None of it can be told from chance but the second −0.08, which is no delay. In
 | Size | **4 lines: 779, and the ceiling is 775.** So it is not in the pull request. The patch is on the investigation branch, `investigate/corrections/trial/` |
 | Tried | Every test on Linux in a scratch copy (1,302 passed), and the hosted run above. Not yet: Windows, breakages, readers |
 
-Until it is decided the README says what to do.
+The owner decided on it later the same day: the next section.
 
 ### h4: the clean-up went by way of links
 
@@ -2068,14 +2068,14 @@ Two more readers, fresh, one for the clean-ups and the private copies, one for t
 | j11 | A comment said that only completion never waits | Trivial | Corrected |
 | j12 | **Made by the correction of j2:** every file with a long hexadecimal name (a SHA-512, say) counted as a private copy, and no variable is a way past that | Medium | Both saw it. Corrected, its test first |
 | **Left** | | | |
-| j13 | Where the check itself can't run and a variable lets the apply go on, nobody looks for private copies. One unreadable file is enough. It is said each time: "private files may be deployed" | Medium, privacy; older | About 8 lines |
-| j14 | Entries with the mode `symlink`, `symlink-each` or `track` are not looked at for private copies. (This repository's lint refuses the first two) | Low to medium, privacy; older | About 8 |
-| j15 | `ws reconcile --apply`, its questions, and `ws edit --apply` do not look for them either. The first two deploy what a person names or says yes to | Low to medium, privacy; older | About 2 |
+| j13 | Where the check itself can't run and a variable lets the apply go on, nobody looks for private copies. One unreadable file is enough. It is said each time: "private files may be deployed" | Medium, privacy; older | About 8 lines. (Shown and measured since: 28. Next section) |
+| j14 | Entries with the mode `symlink`, `symlink-each` or `track` are not looked at for private copies. (This repository's lint refuses the first two) | Low to medium, privacy; older | About 8. (Next section: 9, and nothing for `track`) |
+| j15 | `ws reconcile --apply`, its questions, and `ws edit --apply` do not look for them either. The first two deploy what a person names or says yes to | Low to medium, privacy; older | About 2. (Next section: 8) |
 | j16 | Where the store or a part of it is a link, the directory that it leads to, and for the store the files in it, are closed to others | Low to medium; older | About 3 |
 | j17 | `ws baseline put-back` puts the registry back before it finds that the home is not valid UTF-8. It starts no mise and writes in the state directory only | Low; older | 1 |
 | j18 | Private copies behind a link to a directory inside a source are not found. But the real mise refuses to copy such a source at all | None known | None |
 | j19 | The directories above the checkout are left out of the question by how they are written. In other letters, or by a link, one with the name of a backup set can still stop an apply | Very low; it can only refuse too much | 0 to 2 |
-| j20 | With a home that is not valid UTF-8, `ws health`, `ws backup` and completion still start mise in the directory of the converted name. **For `ws backup` that means:** restic would run with the settings of that other directory, for `forget` and `prune` too. Which repository it is, is held by `ws` itself | Very unlikely, medium; older | 1 line in `core/process.rs`, which is not opened for 0.3.1 |
+| j20 | With a home that is not valid UTF-8, `ws health`, `ws backup` and completion still start mise in the directory of the converted name. **For `ws backup` that means:** restic runs with the settings of that other directory. Which repository it is, is held by `ws` itself, unless it is written without its whole path. (Here stood "for `forget` and `prune` too". That was wrong: `ws backup` has neither. Next section) | Very unlikely, medium; older | 1 line in `core/process.rs`, which is not opened for 0.3.1 |
 | j21 | The palette and `ws actions` ask mise for its tasks there too; whatever is picked is refused | Low; older | 1 line in `palette/catalog.rs`, not opened |
 | j22 | The reason that is given, "so ws cannot record it in the baseline index", is also given by commands that record nothing | Trivial | 1 to 2 lines in `core/paths.rs`, not opened |
 | j23 | Without a known home the hook now ends with 3 where a variable had made it 0, and `ws edit` and `ws record` with 1 instead of 2 | Low, **new**, on purpose | README |
@@ -2114,7 +2114,7 @@ Some of the room within the 775 lines was made by shorter messages, by imports i
 
 ### The measurement on a PC with endpoint protection
 
-Prepared once more, for the final program, and run on hosted Windows only. **Nothing ran on the owner's PC.** The script is the one of the section above; only the four lines that name the build differ. The candidate of run 52942860462 stays as supplementary evidence and is not the one to be run. **If k1 is corrected, this one is not either:** then a new one has to be built and rehearsed.
+Prepared once more, for the final program, and run on hosted Windows only. **Nothing ran on the owner's PC.** The script is the one of the section above; only the four lines that name the build differ. The candidate of run 52942860462 stays as supplementary evidence and is not the one to be run. **k1 was corrected since, so this one is not either:** the new one is in the next section.
 
 | | |
 |---|---|
@@ -2131,3 +2131,170 @@ The rehearsal ran just these three files: 38 of 38 checks. 100 writes of each ki
 ### Copies of the owner's rendered dotfiles
 
 The demonstrations that had read the real config (above) left rendered copies of the owner's dotfiles in their made-up homes, and later replays used some of them. They are in four scratch directories that only the owner's account can enter. They are named to the owner, and stay until their removal is approved.
+
+## k1, and what was looked into after it (2026-12-31)
+
+The owner read the section above and approved **k1's correction, and nothing else in the program: 779 lines** (775 before), in `core/fs.rs` alone. Before the last decision on a release, the owner wanted evidence for j13, j14, j15 and j20, without a change to the program. Pull request #275 is still a draft. **Nothing is merged, released, pinned or on a host.** The decisions are in the plan, section 11.
+
+### k1, corrected
+
+After a rename that the system called done, where nothing at all has the name, `ws` now looks again every ten milliseconds, and for one second at most. Then all goes on as it did. It is four lines.
+
+| What was asked for | How it is kept | Shown by |
+|---|---|---|
+| Only after a rename that succeeded, and where nothing seems to be there | Both are asked, on Unix only, each time before it waits | A test counts the waits: none after a refused rename, after one that was not begun, or where something has the name, also if that leads nowhere or can't be looked at |
+| Bounded, without a busy loop, and the write is not repeated | A second at most, ten milliseconds of sleep each time. Only looks are repeated | The same count; breakages that wait for 30 seconds, don't sleep, or write again are each noticed |
+| What stays away is a failure, said exactly, and what was written is kept | Nothing about it was changed | A test, and a hosted run: held for three seconds it ends with 1 after 1.1 seconds, and one copy with the very bytes is kept |
+| Ordinary writes don't sleep | The first look finds the file, and the loop is never entered | The count is 0 |
+| Another file that comes meanwhile | As it always was: the rename was done, so that file came later. `ws` calls its own write done and doesn't touch the other one | A test with another file, one that can't be read, and that very file with other bytes (which is a failure) |
+
+**What "done" promises, once more.** `replace` answers *done* in two cases: it read its own file at the place, with its own bytes; or the system had called the rename done, and what has the name now is another file or can't be read. The second is weaker: it says that the file was whole and did get the name, not that it is there still. `ws baseline put-back` does not go through `replace` and does not have the second case: it says that a file is put back only after it read the chosen bytes at that place. The comment on `replace` says both.
+
+**What the wait costs others.** The registry's lock is held for up to a second longer, for a note two seconds. Other `ws` wait for that lock for up to ten.
+
+### What came first
+
+| | |
+|---|---|
+| `ae908a01`: the tests, the program as it was | Red in CI on Linux as it was written down before (run 52990448744): 1,302 passed and 3 failed, just the three that were named. The fourth test is a guard and was green. Its run on Windows was ended by the next push; the three don't exist there |
+| `276a7ac6`: the four lines | Linux 1,334 passed, Windows 1,187, none failed (run 52991198130) |
+| `fc4dfbac`: comments, and two more cases for the guard | What the two readers found. No line of the program |
+| `a254632a`: a set-up of a test, put right | See below. No line of the program |
+
+The line gate took the 779th line and refused the 780th, once as typed and once as a single line that is more after formatting.
+
+**A test that failed once.** `a_reader_has_the_lock_for_as_long_as_it_reads`, which is one of my own, failed in one whole run on a loaded machine ("only for 0ns"). It was not run again until it passed. On purpose it failed once in 70 runs. Its set-up waits until the child has the lock file open, and then puts the registry back. A child that is only just started can still have the *test's* handle of that file, until its program begins: seen 4 times in 6,000 starts, by a mark that only that handle has. Then the registry was back before the child had looked for it, and no lock was needed. Put back at once, the same test says "0ns" each time. So the set-up was wrong and not the program. It tells the two handles apart now: 84 of 84 under the same load. Three other tests use that set-up and could have shown less than they say; the breakages they have to notice were run again.
+
+### Two `ws` at once, with the contents looked at
+
+In the runs of the section above a write counted as done if a registry was there. Now the registry itself is read after every `ws`, whatever that one said, and held to: the very text that `ws` writes; every entry recorded so far by either of the two, each with its directory and a time that isn't older; the one just recorded, with a time between start and end; no other. At the end the exact set of entries, and no file left beside it. (The check was tried first: with an older registry put back behind its back it says which entries are lost.)
+
+Hosted, WSL 2, the state directory and the home on a disk of Windows, run 53041772483. Each `ws` was followed by such a look:
+
+| Program | Writes | Called a failure | Of these, with the entry in the registry all the same | Entries at the end | Files left |
+|---|---|---|---|---|---|
+| 0.3.0, 60 s | 862 | 2 | 1 (the other was refused before it wrote) | 29 of 29 | 0 |
+| Before h13's correction (`0efe0daf`), 60 s | 786 | 1 | 1 | 29 of 29 | 0 |
+| **Before k1's correction (`468e708d`), 150 s** | 2,148 | **21** | **21,** each with a needless whole copy beside it | 29 of 29 | 0 (the check looked at each copy and put it aside) |
+| **Now, 300 s** | **4,220** | **0** | | 29 of 29 | 0 |
+
+Not one registry was wrong, in any of them. At the rate of before, 41 of the 4,220 would have been called a failure. On WSL's own disk (546 writes of the program now) and in WSL 1 (843 on the disk of Windows, 633 on its own) none failed and every registry was right, and the programs before had no failure there either.
+
+**The first time this check showed nothing,** and that is to be said: in run 53038277859 the program now had 0 failures in 296 writes, but the one before had none in 197 either. `ws open` looks at every directory in the registry, and the check had given it up to 200 of them on the slow disk, so the two seldom met. In the run above they are 14 for each, on WSL's own disk; nothing about what is looked at was changed.
+
+### One `ws`, and somebody who holds the new file
+
+WSL 2, a disk of Windows, hosted, run 53038277859. Another process opens the new file before the rename and holds it:
+
+| Held for | Program | Status | After | What is in the registry once it is let go |
+|---|---|---|---|---|
+| 300 ms | 0.3.0 | 0 | 107 ms | The entry. But right after `ws` had ended nobody found a registry |
+| 300 ms | Before the correction (`468e708d`) | **1, "could not be written"** | 104 ms | **The entry all the same;** one needless copy beside it |
+| 300 ms | **Now** | **0** | 423 ms | The entry; no copy |
+| 3 s | Before | 1 | 105 ms | The entry; a copy with the very bytes |
+| 3 s | **Now** | 1 | 1,110 ms | The same |
+
+On WSL's own disk, and in WSL 1 on both, nothing is hidden and nobody waits. A longer hold is still called a failure, in words that blame another program (m3 below).
+
+### j13: an unrelated file and a variable deploy private copies. Confirmed
+
+Made-up private files, the real mise 2026.12.0, a world of its own for each case. An older `ws` (0.3.0) had left its copies in a directory that mise deploys. In that state the corrected program refuses, with neither variable, with each and with both; 0.3.0 deploys them each time. Then something unrelated keeps the check from running:
+
+| What is in the way | Neither variable | `WS_BACKED_UP` | `WS_NO_BACKUP` | Both |
+|---|---|---|---|---|
+| Nothing | Refused | Refused | Refused | Refused |
+| A file in the home that can't be read, and that the repository no longer has | Refused | **Deployed by an update**; refused by `ws apply` | **Deployed** | **Deployed** |
+| A link in the home that leads to itself | Refused | The same | **Deployed** | **Deployed** |
+| A directory in the home where the repository has a file | Refused | **Deployed by an update** | **By an update** | **By an update** |
+| A name in the checkout that isn't valid UTF-8 | Refused | **By an update** | **Deployed** | **Deployed** |
+| A file that is still managed, a directory or a file of the checkout that can't be read | Refused | Not deployed: mise stops by itself | Not deployed | Not deployed |
+
+18 of 88 cases. Each time `ws` says before that "private files may be deployed", and what is deployed keeps its mode (0600). **Without a variable nothing is deployed in any case.** In 0.3.0 these copies are deployed always, so this is what h12's correction leaves open, and nothing that it made worse.
+
+### j14: other modes. Confirmed for two, and `track` is worse than I had written
+
+- **`symlink` and `symlink-each`:** an apply makes the copies readable in the home through links, with neither variable, with each and with both (32 of 32, a world of its own for each). Where a `symlink` of a whole directory was applied before, they can be read there from the moment the older `ws` writes them, and no apply has a part in it. This repository's lint refuses both modes.
+- **`track`:** the lint takes it, and no entry has it. **I had written that a next apply would take such a file along. mise does it earlier:** it puts a file with that mode into its own Git history as soon as it is asked for its *status*, and `ws` asks that first. So `ws` can't prevent it. Where a person has set up a remote for that history, mise sends it there (tried with a made-up local one).
+
+### j15: what a person names. Confirmed
+
+With ordinary `copy` entries and neither variable, `ws reconcile --apply <directory>` with `--yes`, and `--apply <the very copy>` with `--yes` or a yes, deploy them, and so does `ws edit --apply` of such a directory, which says nothing about it. `ws reconcile --apply` of another file in that directory doesn't.
+
+### j20: `ws backup` with a home that isn't valid UTF-8
+
+**What I had written was wrong:** "for `forget` and `prune` too". `ws backup` has neither. It starts restic's `backup`, `check`, `init`, `ls`, `restore` and `snapshots`, and nothing else; `forget`, `prune`, `unlock` and `run --prune` end with 2, and restic is not started. (README: pruning stays with restic.) Everything here with a stand-in for restic and made-up repositories; no repository was contacted.
+
+| | Shown |
+|---|---|
+| A home that is valid UTF-8 | Its own checkout, always |
+| One that isn't, and no directory of the converted name, or one whose checkout mise wasn't told to trust | Nothing is started (127) |
+| **One that isn't, and beside it a directory of the converted name with a checkout that mise trusts** | **restic runs with the other checkout's settings,** in the other directory: its restic, and every variable of its `[env]` that was tried: password, password file and command, key hint, host, cache, compression, pack size, certificates, keys for S3, the config of rclone, a proxy. A script named there (`_.source`) is run by mise |
+| The repository | Held by `ws`: another one, a second one or none ends with 2 before restic is started. **But one that is written without its whole path (`backups/restic`) leads to the other directory's,** and a snapshot can be added there |
+| Keeping and removing snapshots | restic has no variable for it, and `ws` starts no command that does it |
+
+**So: a misleading directory and wrong settings are shown, and no destructive behaviour is.** The nearest to it: a wrong host name in new snapshots can change how a later `restic forget`, typed by a person, puts them into groups. It needs a home with bytes that are no UTF-8, a second directory with just the converted name, and trust for its checkout.
+
+### What each would take
+
+**None of it is in the pull request.** Written and tried in scratch copies, against the program above, for the owner's decision. The whole suite passes on Linux with A to D together, and with E (1,305 each, on this machine; CI has 1,334 because it runs two of the suites twice). None of A to D ran on Windows or on a hosted machine, E's suite didn't run on Windows, and no reader has read any of it.
+
+| | Corrects | Lines | What was shown | What stays open |
+|---|---|---|---|---|
+| A | j13: before a variable lets an apply go on although the check couldn't run, `ws` asks mise once more for what it would deploy, and looks at the names | 28 | All 18 cases refuse; the other 70 are as they were. An ordinary run pays nothing | Where mise can't say even that, the apply goes on with its warning, as tests that are not to be changed demand |
+| B | j15: the same question before `ws reconcile --apply` and `ws edit --apply` | 8 | Every case refuses; another file of the same directory still works. `ws edit --apply` asks mise once more | What mise's own commands deploy |
+| C | j14, the two modes with links | 9 | All 32 cases refuse. Asks mise once more only where such an entry exists | Where a whole directory was linked before, the copies can be read already, and refusing only says so. `track`: `ws` can't |
+| D | j20 and j21: a home that isn't valid UTF-8 is refused where every start of mise is put together | 0 or 1, in `core/process.rs`, which is not opened for 0.3.1 | Every `ws backup` ends with 2, restic isn't started; a home that is valid UTF-8 is as before | |
+| E | m4 below: the copy is written before the wait, not after it | 8, in `core/fs.rs` | Hosted (run 53041772483): killed while it waits, the copy is beside it, the next `ws` refuses and names it, and nothing is lost. With two `ws` at once no failure in 842 writes (WSL 1: 1,263), and no file left | Whoever kills `ws` between the rename and that copy, some milliseconds, as in every version |
+
+### What the two readers found
+
+Two fresh readers, reading only: one for the correction, one for everything that calls it and for the recovery. **Both: the four lines do what was asked, nothing critical or high, and no new way to lose data when one `ws` meets another.**
+
+| | What happens | Severity | |
+|---|---|---|---|
+| m1 | The comment on `replace` was not exact where perhaps nothing has the name (a directory above it that is none any more) | Words | Corrected in `fc4dfbac` |
+| m2 | No test said that what can't be looked at isn't waited for | Test | Added there |
+| m3 | Held for longer than the second, a file is still called "changed by another program", "not there now", though it will appear. Its copy stays, and beside the baseline index it holds up the clean-up | Low to medium; older, and much rarer now | 0 to 3 lines, words |
+| m4 | **Whoever ends `ws` (Ctrl-C, a kill) while it waits leaves nothing that says so.** If the file is held longer still, the next `ws` begins a new registry, and the entries of before are lost. The same for the baseline index | Medium if it happens, very narrow. **Made wider by the correction:** a second at most instead of milliseconds | Draft E, 8 lines. **Shown** (run 53041772483, a disk of Windows in WSL 2, the new file held for four seconds, `ws` killed after half a second): the three entries of before are gone, and the next `ws` ends with 0. With the program before k1's correction nothing is lost: it had ended by itself with 1 and kept a copy, and the next one refuses. In 0.3.0 the three entries are lost without anybody being killed. On the other disks nothing is lost |
+| m5 | A writer that asks for no lock (0.1.19 and older, an editor) and comes during the wait keeps the place; `ws` says *done* and keeps no copy | Low to medium. The established rule, as it was asked for; the time for it is wider | About 4 lines; draft E's copy could be kept for it |
+| m6 | `ws claude-settings` keeps hold of the new file while it looks for it. On a disk of Windows in WSL 2 it could call a merge that was done "replaced by another program" | Medium, misleading; older. Called by nothing yet, on no host | 8 to 12 lines in `provision/`, not opened. **Tried, and it can't happen on such a disk** (the same run): `ws claude-settings` refuses a home on a disk of Windows, in WSL 1 and 2, before it writes anything, because it doesn't know that disk's access rules. I had expected the wrong message, and wrote that down before. It would take another file system that hides a renamed file and that this command accepts; none is known |
+| m7 | Who reads the baseline index in that moment takes it for "no baselines yet": a wrong "changed since" or a needless backup, and no loss | Low to medium; older. The registry has the second look since h13, the index doesn't | About 3 lines |
+| m8 | `ws baseline put-back` looks once, without a wait. Should a new link be hidden as a rename is, it would say "not put back as asked" of one that was | Not seen: in each hosted run one was put back on each disk, also on the disk of Windows in WSL 2, and found at once. Nobody held it there | About 5 lines |
+| m9 | A rename that was done and is reported as failed is looked at once and not waited for | Low; older. Networks | None planned |
+| m10 | Once somebody has waited, what comes meanwhile turns a real disappearance into a *done* | Note; follows from what was asked | None |
+| m11 | Lists read the order and the names for completion without the lock (as j28). `remove_seen` and the backup before an apply take a hidden file for none | Low; older | Not estimated |
+
+### What was run
+
+| | Result |
+|---|---|
+| CI on the final program with its tests, `a254632a` | Run 53041189883: Linux 1,334 passed, Windows 1,187, none failed. Lint, the pinned program on AlmaLinux 8 and 9 and on Windows, and the notice on Python 3.6 are green too |
+| **Deliberate breakages, Linux** | First every test that one of them names on the unchanged program: 185 passed. Then **279 of 279 noticed** (and 4 changes that nothing has to notice): the 263 of before, and 16 for these four lines. All but the last on `276a7ac6`; the 22 that the tests changed since have to notice, and the last one, on `a254632a` |
+| **The same on Windows** | Run 53041772483: 66 changes, and all 78 pairs of a change and a test that has to notice it were noticed, after each of those tests had passed without a change |
+| **The whole suite on hosted Windows once more** | In the same run: 1,160 passed, none failed |
+| **Hosted WSL 1 and WSL 2,** each with the disk of Windows and with its own | Run 53038277859: all 250 checks as expected. Run 53041772483: all 252 as expected, with the two demonstrations above |
+| The line gate | The 779th line taken; the 780th refused, as typed, and as one line that is more once it is formatted |
+| The release build | None of the 22 names of injected failures and of the tests' own hooks is in it. 16 are in a debug build, the other six only in the tests' build |
+| **Which program each result is of** | Between `276a7ac6` and the commit of these documents no line of the program changes: comments and tests do. The endpoint candidate is built from `crates` as it is in `a254632a` (`7aceb7917f1891197ac314e65e140382db1e3a99`), which is what it is here |
+
+### What it costs
+
+Accepted for this release and **recorded as performance debt**: with `WS_BACKED_UP=1` the hook before an apply takes about **49 ms more** (50 instead of 1.4 at 240 files), because it asks mise what would be deployed (h12). It is started so once for each apply. The two from before stay recorded: about 152 % for `ws reconcile --record`, and 59 % for the hook after an apply that deployed a template anew.
+
+k1 itself costs an ordinary write nothing: one look at whether the name is there, which was made before as well.
+
+### The measurement on a PC with endpoint protection
+
+A new candidate, of the final program. **Nothing ran on the owner's PC.** The two of runs 52974309722 and 53038277859 are not the ones to be run.
+
+| | |
+|---|---|
+| Artifact | `ws-031-endpoint-candidate` of run 53041772483, number 18360164268, kept until 2027-03-31. The zip: `90ca5d54c36abb4ca96f3ce6957ce9fcb87e35d0f97abaddd1195504e4f2b25c` |
+| `ws.exe` (`ws 0.3.1-dev (a9d31037c7ac)`) | `d4a1da5b2afc716eddfa008f2b5ed321252e6290344d34d70eda55844f94e886` |
+| `stand-in.exe` | `92d54b2a38a803ad45cc4be67aff3d85556737abdd66a647a78f9d1068b90844` |
+| `ws-031-writes.ps1` | `761e1572374a779bf23ab44fc52f5fbb8c55bdccbebdd69b2274be7c40c1f9f6` |
+| Built from | `a9d31037` on the investigation branch, whose program is that of `a254632a` by git's numbers of all that a build is made of; the job compares them before it builds |
+
+The rehearsal ran just these three files: 38 of 38 checks. 100 writes of each kind, none wrong, for the candidate as for 0.3.0; nothing was left behind. Median in milliseconds, candidate and 0.3.0: `ws open` 64 and 63, `ws reconcile` 85 and 60, `ws baseline put-back` 24. A write that is skipped with status 0 is noticed for each kind, and so are the made-up failures. Downloaded again, the sums are right, none of the names of injected failures is in `ws.exe`, and of the script only the four lines that name the build differ from the one before. On Windows k1's wait is not in the way: it is for Unix alone. As before, all this says that the script works, and nothing about a PC with endpoint protection.
+
+The limits of its removal are those of the section above.

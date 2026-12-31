@@ -714,7 +714,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
 - `mise -C <home>` makes text of the path: with a home that isn't UTF-8 mise works with the directory of the
   converted name. What changes dotfiles asks `store::refuses` first, which refuses such a home, and `ws edit`,
   `diff`, `status`, `record` and `update` don't start mise. Not so yet (older): `ws health`, `ws backup`,
-  completion (`process::mise_argv`) and the palette's list of tasks.
+  completion (`process::mise_argv`) and the palette's list of tasks. (`ws backup` starts no `forget` or `prune`; what
+  the other checkout can change is in the evidence, j20.)
 - "No local edit would be overwritten" is said of files. An edit between a block entry's marks isn't looked for:
   where such an entry differs, the message says that (`Model::checked`). Full protection is a later release's.
 - mise calling a template applied says nothing of the bytes that are read after it. What records or judges a
@@ -722,9 +723,13 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   checkout is checked in the answer that is judged (`Model::root`); one that names none keeps the earlier one's.
 - WSL 2 finds no renamed file on a disk of Windows as long as anything holds it (measured on hosted WSL, kernel 6.18):
   `fs::replace` holds the new file while it is looked at, so that its number isn't given to another, and lets go of it
-  on Unix where nothing has the name. Where another process still holds it then, it calls the write a failure that was
-  none (known, open: evidence, k1). No test on Linux or in WSL 1 shows it; the unit test plays it. Whatever takes
+  on Unix where nothing has the name. Another process can still hold it then: so after a rename that the system called
+  done, and only while nothing at all has the name, it looks again every 10 ms for at most a second (evidence, k1).
+  Never write again there, never wait after a rename that failed or for what is there. No test on Linux or in WSL 1
+  shows it; the unit tests play it. Whoever kills `ws` in that second leaves nothing beside the file (m4). Whatever takes
   time (`in_full`) comes before `still()`: only a look at the new file and the rename lie between.
+- `fs::replace` says "done" also where another file has the name by then, or where it can't be read: the rename had
+  succeeded. Only `put_back` has read the chosen bytes at their place. Don't take the first for the second.
 - An action of reconcile holds `reconcile.lock` (`Store::lock_changes`) from its check to its save, mise's own
   apply included, and takes `baseline.lock` only inside it. `ws apply`, `ws edit`, the hooks and `apply_edit` (a
   `line` or `block` entry) don't take it (on

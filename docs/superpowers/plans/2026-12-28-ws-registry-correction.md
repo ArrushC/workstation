@@ -211,7 +211,23 @@ The owner read the final pull request and its evidence, accepted the box for dem
 | **h15** | What a success says is written down exactly (evidence) |
 | **Performance** | Accepted for this release: about 152 % more for `ws reconcile --record`, and 59 % for the hook after an apply that deployed a template anew, at 240 files. Recorded as work for later, and not touched in 0.3.1 |
 | **Everything else that was left** | Accepted as it is |
-| **Found by the tests of h13, and not decided** (k1 in the evidence) | In WSL 2, on a disk of Windows, `ws` now and then calls a write a failure that was none. The correction takes 4 lines, 779 in all, and the ceiling is 775: it was measured and tried outside of the pull request, and is not in it |
+| **Found by the tests of h13, and not decided then** (k1 in the evidence; section 11) | In WSL 2, on a disk of Windows, `ws` now and then calls a write a failure that was none. The correction takes 4 lines, 779 in all, and the ceiling was 775: it was measured and tried outside of the pull request |
 | **The measurement on a PC** | Not yet. First a new candidate of the final program, with its sums and its rehearsal; then the owner is asked |
 
 **Left for a release of its own, by these decisions:** full protection of edits inside a marked block; the two commands that take longer; the status of `ws resume --json` for a registry that is there and cannot be used (section 6).
+
+## 11. What the owner decided in the afternoon of 2026-12-31
+
+The owner read the pull request with 775 lines and its evidence.
+
+| | Decision |
+|---|---|
+| **Size** | At most **779** lines, absolutely, for k1's correction in `core/fs.rs` and nothing else. It is 779 |
+| **k1** | Corrected, its tests first. It waits only after a rename that succeeded and where nothing seems to be there; for a bounded time, without a busy loop and without writing again; ordinary writes don't sleep. What stays away is a failure as before, and what was written is kept. Another file that comes meanwhile is treated as it always was. What a success promises is written down, apart from what a recovery promises |
+| **The hosted runs with two `ws`** | Look at what is in the registry, not only at whether there is one |
+| **j13, j14, j15, j20** | Looked into, with made-up files and repositories, and **not corrected**: what is shown comes to the owner with a small measured correction for each. They do not count as accepted |
+| **Performance** | The hook before an apply with `WS_BACKED_UP=1` takes about 49 ms more (h12). Accepted for this release, as a debt; the earlier two stay on record |
+| **The measurement on a PC** | Not yet. A new candidate of the final program replaces the one before |
+| **#275** | Stays a draft. No merge, release, pin, deployment or activation |
+
+**Waiting for the owner,** with what each would take (evidence, "What each would take"): A to E, and the findings of the last two readers that are not among them.
