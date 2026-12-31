@@ -89,7 +89,7 @@ jobs:
     needs: stage
     if: ${{ needs.stage.outputs.stage == 'corrected' }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Line endings as they were committed
         shell: bash
@@ -104,6 +104,38 @@ jobs:
       - name: Every breakage is noticed
         shell: bash
         run: bash investigate/corrections/breakages.sh
+
+  # ws for Linux with a home on a disk of Windows, in a WSL distribution made for it: a state directory in what mise
+  # manages, by way of links that Windows and Linux made there, and in other letters. Built here: no artifact.
+  wsl:
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Build ws and the stand-in for mise, for Linux
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: |
+          target=x86_64-unknown-linux-musl
+          rustup target add "$target"
+          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --release --locked -p ws --bin ws --bin wsfake --target "$target"
+          mkdir -p "$RUNNER_TEMP/linux"
+          cp "crates/target/$target/release/ws" "crates/target/$target/release/wsfake" "$RUNNER_TEMP/linux/"
+          ls -l "$RUNNER_TEMP/linux"
+      - name: In a WSL distribution of its own
+        shell: pwsh
+        run: investigate/corrections/wsl/run.ps1 -Programs "$env:RUNNER_TEMP\linux" -Inside investigate/corrections/wsl/inside.sh
 
   # The script with which the endpoint protection of a PC would be measured, tried here, where there is
   # none to speak of: that it does what it says, stops where it has to, and cleans up only after itself.
@@ -122,6 +154,15 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      # (The first line of the file is a commit of the pull request; the others are git's numbers of what a build is made
+      # of, in that commit. The same numbers are the same bytes.)
+      - name: The program is the one of the pull request
+        shell: bash
+        run: |
+          head -1 investigate/corrections/candidate
+          tail -n +2 investigate/corrections/candidate >"$RUNNER_TEMP/wanted"
+          git ls-tree HEAD .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml | tee "$RUNNER_TEMP/found"
+          cmp "$RUNNER_TEMP/wanted" "$RUNNER_TEMP/found"
       - name: Build the candidate as a release is built, the stand-in for mise, and a debug build
         shell: bash
         run: |
@@ -143,4 +184,21 @@ jobs:
       - name: The rehearsal
         if: ${{ !cancelled() }}
         shell: powershell
-        run: investigate/corrections/endpoint/rehearse.ps1 -Script investigate/corrections/endpoint/ws-031-writes.ps1 -Release "$env:RUNNER_TEMP\release" -Broken "$env:RUNNER_TEMP\broken"
+        run: investigate/corrections/endpoint/rehearse.ps1 -Script investigate/corrections/endpoint/ws-031-writes.ps1 -Release "$env:RUNNER_TEMP\release" -Broken "$env:RUNNER_TEMP\broken" -Built "commit $env:GITHUB_SHA, run $env:GITHUB_RUN_ID, attempt $env:GITHUB_RUN_ATTEMPT"
+      # The very files that the rehearsal ran, so that what is asked for on a PC can be nothing else.
+      - name: What was rehearsed, and its sums
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/candidate"
+          cp "$RUNNER_TEMP/release/ws.exe" "$RUNNER_TEMP/release/stand-in.exe" "$RUNNER_TEMP/candidate/"
+          cp "$RUNNER_TEMP/rehearsal/whole.ps1" "$RUNNER_TEMP/candidate/ws-031-writes.ps1"
+          cd "$RUNNER_TEMP/candidate"
+          sha256sum ws.exe stand-in.exe ws-031-writes.ps1 >"$RUNNER_TEMP/sums"
+          mv "$RUNNER_TEMP/sums" SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ws-031-endpoint-candidate
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+          retention-days: 90

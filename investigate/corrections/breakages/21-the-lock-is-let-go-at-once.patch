@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index what_was_made_by_hand_is_not_lost_to_another_reconcile
+# noticed-by: lib dotfiles::reconcile::tests::of_two_at_once_neither_loses_what_the_other_wrote
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -645,7 +645,7 @@
+         }
+     }
+     // (What another `ws reconcile` writes meanwhile may be in no copy of either, and this one could replace it.)
+-    let _alone = match store.lock_changes() {
++    let _ = match store.lock_changes() {
+         Ok(lock) => lock,
+         Err(why) => {
+             red_err(&format!("nothing written: {why}"));

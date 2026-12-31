@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index what_mise_deployed_is_not_stored_where_it_manages_the_state_directory_by_now
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -824,7 +824,7 @@
+         None => {}
+     }
+     // (The baseline is a copy as well, and mise can have taken a while.)
+-    let is_placed = placed(store, home).map_err(|why| term::warn(&why));
++    let is_placed = Ok::<(), ()>(());
+     let is_unsaved = (is_placed.is_err() || !store.save()) && !store.read_only();
+     if is_unsaved {
+         term::warn(&format!(

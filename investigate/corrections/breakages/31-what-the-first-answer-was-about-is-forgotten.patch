@@ -1,0 +1,11 @@
+# noticed-by: interrupted_index another_checkout_is_not_forgotten_where_mise_says_nothing_after_that
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -602,7 +602,6 @@
+     }
+     let mut model = load(store, Load { status: None, home });
+     // (What the first answer was about counts too, where there is no second one.)
+-    model.root = model.root.or(first.root);
+     for item in &mut model.items {
+         if is_unsure(item) && !before.contains(&item.seen[0]) {
+             item.intended_known = false;

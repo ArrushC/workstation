@@ -53,3 +53,30 @@ breakages is noticed (13 to 15 are new; 8 is now about opening the store).
 **Sixth commit**: the same with what the last reading of the third draft found (no new line of the program): the words
 of the hook, the repo's file right before mise is started, and nothing that mise writes is read in another way than it
 was before. The fifth run is left to end; the expectations are the same.
+
+## The final draft (after the owner's review of 2026-12-30)
+
+**Seventh commit** (`stage`: `corrected`): the draft with the correction of what `mise dot status` calls applied, of the
+place of the state directory, and of two reconciles at once. Written before it ran:
+
+- Every test of `tests.txt` passes, the twenty-four new ones too, and so does the whole suite.
+- Each of the 33 breakages is noticed by the tests that it names. 16 to 33 are new; 9, 10, 12 and 14 are the same faults
+  put into the code as it is now.
+- **`wsl`** (new): `ws` for Linux in a WSL distribution of its own, with a home on the disk of Windows. The state
+  directory is put into a directory that mise manages: as it is written, in other letters, by way of a junction and
+  of both kinds of links that Windows makes, and by way of links that Linux makes, on that disk and on its own; there
+  already or not. Expected each time: the check before an apply ends with 3, the record after it with 0, a reconcile
+  with 1, each says that `ws` would keep copies of private files there, and nothing new is on the disk. In two places
+  where copies may be kept all goes as ever. Both versions of WSL are tried; one that the runner cannot start is said
+  to be not shown, and it counts as a failure only if neither runs. Not known beforehand: how a link made by Windows
+  reads in WSL 1, and whether a hard link, which a recovery needs, can be made on that disk. A recovery may be refused
+  there; it must not claim to have worked, and what it copied from has to stay.
+- **The endpoint script**, corrected as the owner asked: a project of its own for every `ws open`, the registry read
+  whole before and after each; before anything is measured a program that writes nothing and ends with 0 has to be
+  noticed for each kind of write; the median of an even number; what the backups hold; a result of its own for each
+  of the two versions. The rehearsal breaks each of these on purpose, and expects status 1 for the candidate's
+  failures, 2 for those of the released version alone, and 3 where the script cannot trust itself.
+- **What is measured later is what ran here.** The job first compares git's numbers of everything that a build is made
+  of with those of the pull request's commit (`investigate/corrections/candidate`). After the rehearsal it keeps the
+  three files that it ran, with their SHA-256: `ws.exe`, the stand-in for mise, and the script with those sums written
+  into it. That is the one artifact of this branch. It is no release, and nothing installs it.

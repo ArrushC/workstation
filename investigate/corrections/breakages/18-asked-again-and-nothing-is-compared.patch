@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index what_is_saved_while_mise_is_asked_again_is_not_recorded
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -604,7 +604,7 @@
+     // (What the first answer was about counts too, where there is no second one.)
+     model.root = model.root.or(first.root);
+     for item in &mut model.items {
+-        if is_unsure(item) && !before.contains(&item.seen[0]) {
++        if false && is_unsure(item) && !before.contains(&item.seen[0]) {
+             item.intended_known = false;
+             item.note = "it was changed while mise was asked about it".into();
+         }

@@ -14,14 +14,22 @@ comes from Windows' own list of profiles; no variable of this window is asked):
   1. copies the candidate's ws.exe and a stand-in for mise there, downloads the released ws 0.3.0 to
      compare with (or takes its archive from you: -ReleasedArchive), and holds each of them to the
      SHA-256 written below, before anything is started;
-  2. makes two worlds with made-up projects, a made-up dotfile and state directories of their own: one
-     for the candidate, one for 0.3.0;
-  3. a hundred times each, in turn: `ws open --cd` (replaces the registry), `ws reconcile` (replaces a
-     dotfile and the index, and makes a content and a backup), and for the candidate `ws baseline
-     put-back` (puts the index back);
-  4. after every one of them reads what was to be written, and compares it byte by byte (by SHA-256)
-     or entry by entry with what it was to be. A run that says 0 and wrote something else is wrong;
-  5. counts what was left or kept, and prints a report to be sent back.
+  2. makes worlds with made-up projects, a made-up dotfile and state directories of their own: for the
+     candidate, for 0.3.0, and for the control;
+  3. the control, before anything is counted: after writes that went well, a program that writes nothing
+     and says 0 takes the place of ws for one write of each kind. If one of those is not noticed, the
+     script stops: it could not measure anything;
+  4. a hundred times each, in turn: `ws open --cd` of a project that ws has not opened yet (replaces the
+     registry), `ws reconcile` (replaces a dotfile and the index, and makes a content and a backup), and
+     for the candidate `ws baseline put-back` (puts the index back);
+  5. for every one of them reads what is there before and after, and compares: the registry has just that
+     project more, and each other entry as it was; the dotfile, the stored content and the one new backup
+     are byte by byte (by SHA-256) what they were to be. A run that says 0 and wrote something else, or
+     nothing, is wrong;
+  6. counts what was left or kept, and prints a report to be sent back, with a result for each of the two.
+
+It ends with 0 if all went well, 1 if a write of the candidate went wrong, 2 if only writes of 0.3.0 did,
+and 3 if it stopped.
 
 What it does not do: install, update or activate anything; start mise, or the ws that is installed
 here; read or write your settings, your checkout, your dotfiles or what ws keeps for you; write to the
@@ -29,6 +37,9 @@ Windows registry; ask for administrator's rights; change the endpoint protection
 that refuses a program, the script stops and says so. It removes nothing: only `-Remove` does, by
 itself, and only the one directory that it made (its place, its name, its note and every link on the
 way are looked at first).
+
+The figures: of an even number of times the median is the mean of the two in the middle; the p95 is the
+nearest rank (of 100, the 95th in order of size). Both are tried on the numbers from 1 to 100 first.
 
 What is started gets an environment made here, with nothing of yours in it. That is no sandbox.
 The report has no name of this PC, of you, or of a path in it. (out\failed-*.txt, if there are any,
@@ -57,6 +68,7 @@ $env:PSModulePath = $PSHOME + [IO.Path]::DirectorySeparatorChar + 'Modules'
 # (Filled in for one build of the candidate, and never changed afterwards: another build is another script.)
 $CandidateSays = '@SAYS@'
 $CandidateSum = '@WS@'
+$CandidateBuilt = '@BUILT@'
 $StandInSum = '@STANDIN@'
 $Released = @{
     Url     = 'https://github.com/ArrushC/workstation/releases/download/ws-v0.3.0/ws-0.3.0-x86_64-pc-windows-msvc.zip'
@@ -284,7 +296,6 @@ function New-World([string]$Name, [string]$Program) {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
         [IO.File]::WriteAllText($file, "first`n", $Plain)
     }
-    foreach ($n in 1..7) { [void][IO.Directory]::CreateDirectory((Join-Path $world.home "projects\p$n\.git")) }
     # mise is a stand-in: it answers `mise dot status --json` with one made-up entry, and changes nothing.
     [IO.File]::Copy($standInProgram, (Join-Path $world.path 'mise.exe'))
     $config = Join-Path $world.repo 'config.toml'
@@ -346,21 +357,46 @@ $made = @{}
 function Get-Same([byte[]]$One, [byte[]]$Other) { return (Get-Sha256 $One) -eq (Get-Sha256 $Other) }
 function Read-Json([string]$Path) { return [IO.File]::ReadAllText($Path, $Plain) | ConvertFrom-Json }
 
-# `ws open --cd` of one of seven projects in turn: the registry is replaced.
+# The registry as it is: each entry as text, what else is in it, and the sum of all of it.
+function Get-Registry([hashtable]$World) {
+    $is = @{ Entries = @{}; Rest = ''; Sum = '' }
+    $path = Join-Path $World.state 'workspaces.json'
+    if (-not [IO.File]::Exists($path)) { return $is }
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $is.Sum = Get-Sha256 $bytes
+    $all = $Plain.GetString($bytes) | ConvertFrom-Json
+    foreach ($one in $all.workspaces.PSObject.Properties) { $is.Entries.Add($one.Name, ($one.Value | ConvertTo-Json -Compress)) }
+    $is.Rest = @($all.PSObject.Properties | Where-Object { $_.Name -ne 'workspaces' } | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ';'
+    return $is
+}
+
+# `ws open --cd` of a project that this ws has never opened: the registry is replaced. That very write is the
+# only thing that can have put the project there (the times in the registry are whole seconds: they do not
+# tell two writes of one second apart), and every other entry has to be what it was.
 function Test-Open([hashtable]$World, [int]$N) {
     $World.Opens++
-    $entries = [Math]::Min($World.Opens, 7)
-    $project = Join-Path $World.home "projects\p$(1 + $World.Opens % 7)"
-    $from = [DateTime]::UtcNow.AddSeconds(-2)
+    $project = Join-Path $World.home "projects\p$($World.Opens)"
+    [void][IO.Directory]::CreateDirectory((Join-Path $project '.git'))
+    $before = Get-Registry $World
+    $from = [DateTime]::UtcNow
     $ended = Start-Ws $World "open --cd -- `"$project`""
+    $until = [DateTime]::UtcNow
     $wrong = @()
     if ($ended.Status -ne 0) { $wrong += "status $($ended.Status)" }
     try {
-        $all = @((Read-Json (Join-Path $World.state 'workspaces.json')).workspaces.PSObject.Properties | ForEach-Object { $_.Value })
-        if ($all.Count -ne $entries) { $wrong += "$($all.Count) entries instead of $entries" }
-        $mine = @($all | Where-Object { $_.path -eq $project })
-        if ($mine.Count -ne 1) { $wrong += 'the project is not in the registry' }
-        elseif (([DateTimeOffset]$mine[0].opened).UtcDateTime -lt $from) { $wrong += 'the registry has an older time for the project' }
+        $now = Get-Registry $World
+        if ($now.Sum -eq $before.Sum) { $wrong += 'the registry is the one from before: nothing was written' }
+        $new = @($now.Entries.Keys | Where-Object { -not $before.Entries.ContainsKey($_) })
+        if ($new.Count -ne 1) { $wrong += "$($new.Count) new entries instead of one" }
+        else {
+            $mine = $now.Entries[$new[0]] | ConvertFrom-Json
+            if ($mine.path -ne $project) { $wrong += 'the new entry is not the one of the project' }
+            $opened = [DateTimeOffset]::Parse($mine.opened, $Invariant).UtcDateTime
+            if ($opened -lt $from.AddSeconds(-1) -or $opened -gt $until) { $wrong += 'the new entry has a time from before or after this run' }
+        }
+        $others = @($before.Entries.Keys | Where-Object { $now.Entries[$_] -cne $before.Entries[$_] })
+        if ($others.Count) { $wrong += "$($others.Count) of the $($before.Entries.Count) entries from before are changed or gone" }
+        if ($before.Sum -and $now.Rest -cne $before.Rest) { $wrong += 'what else is in the registry is changed' }
     } catch { $wrong += "the registry cannot be read: $($_.Exception.GetType().Name)" }
     return @{ Ended = $ended; Wrong = $wrong }
 }
@@ -373,6 +409,8 @@ function Test-Reconcile([hashtable]$World, [int]$N) {
     if ($World.Reconciles % 2) { $from = $World.live; $to = $World.source; $words = '--record' } else { $from = $World.source; $to = $World.live; $words = '--apply' }
     $old = [IO.File]::ReadAllBytes($to)
     [IO.File]::WriteAllBytes($from, $new)
+    $backups = Join-Path $World.state 'dotfiles\backups'
+    $before = @(if ([IO.Directory]::Exists($backups)) { [IO.Directory]::GetDirectories($backups) })
     $ended = Start-Ws $World "reconcile $words ~/d/a --yes"
     $wrong = @()
     if ($ended.Status -ne 0) { $wrong += "status $($ended.Status)" }
@@ -386,6 +424,18 @@ function Test-Reconcile([hashtable]$World, [int]$N) {
         if ((Read-Json (Join-Path $store 'baseline.json')).files.'d/a'.sha256 -ne $sum) { $wrong += 'the index does not have the new content' }
         elseif (-not (Get-Same ([IO.File]::ReadAllBytes((Join-Path $store "blobs\$sum"))) $new)) { $wrong += 'the stored content is not the new one' }
     } catch { $wrong += "the index or the content cannot be read: $($_.Exception.GetType().Name)" }
+    # The one new backup: of the file that was replaced, with what it had. (ws keeps the newest 50.)
+    try {
+        $sets = @(if ([IO.Directory]::Exists($backups)) { [IO.Directory]::GetDirectories($backups) })
+        $fresh = @($sets | Where-Object { $before -notcontains $_ })
+        if ($fresh.Count -ne 1 -or $sets.Count -ne [Math]::Min($before.Count + 1, 50)) { $wrong += "$($fresh.Count) new backups instead of one, and $($sets.Count) after $($before.Count)" }
+        else {
+            $lines = @([IO.File]::ReadAllLines((Join-Path $fresh[0] 'MANIFEST.tsv'), $Plain))
+            $fields = $lines[0].Split("`t")
+            if ($lines.Count -ne 1 -or $fields[0] -ne $to) { $wrong += 'the backup does not name the file that was replaced' }
+            elseif (-not $fields[1].StartsWith($fresh[0] + '\') -or -not (Get-Same ([IO.File]::ReadAllBytes($fields[1])) $old)) { $wrong += 'the backup is not what the file had before' }
+        }
+    } catch { $wrong += "the backup cannot be read: $($_.Exception.GetType().Name)" }
     return @{ Ended = $ended; Wrong = $wrong }
 }
 
@@ -404,7 +454,7 @@ function Test-PutBack([hashtable]$World, [int]$N) {
     try { if (-not (Get-Same ([IO.File]::ReadAllBytes($index)) $was)) { $wrong += 'the index is another one' } } catch { $wrong += "the index cannot be read: $($_.Exception.GetType().Name)" }
     try { if (-not (Get-Same ([IO.File]::ReadAllBytes($left)) $was)) { $wrong += 'what it was copied from is another one' } } catch { $wrong += 'what it was copied from cannot be read' }
     # (Out of the way for the next one; not removed. And if the index is not there, it is put there.)
-    [IO.File]::Move($left, (Join-Path $at.out "put-back-$N.json"))
+    [IO.File]::Move($left, (Join-Path $at.out "put-back-$($World.Name)-$N.json"))
     if (-not [IO.File]::Exists($index)) { [IO.File]::WriteAllBytes($index, $was) }
     return @{ Ended = $ended; Wrong = $wrong }
 }
@@ -423,6 +473,38 @@ function Add-Run([string]$What, [hashtable]$World, [int]$N, [hashtable]$Run) {
     return New-World $World.Name $World.Program
 }
 
+# --- the figures, and the control ----------------------------------------------------------------
+function Get-Figures([double[]]$Values) {
+    $sorted = [double[]]$Values.Clone()
+    [Array]::Sort($sorted)
+    $n = $sorted.Count
+    $middle = ($sorted[[int][Math]::Floor(($n - 1) / 2)] + $sorted[[int][Math]::Floor($n / 2)]) / 2
+    return @{ Median = $middle; P95 = $sorted[[int][Math]::Ceiling($n * 95 / 100) - 1]; Longest = $sorted[-1] }
+}
+$tried = Get-Figures ([double[]](100..1))
+if ($tried.Median -ne 50.5 -or $tried.P95 -ne 95 -or (Get-Figures ([double[]](3, 1, 2))).Median -ne 2) { Stop-Here 'the figures are not worked out as they should be: nothing was started' }
+
+# What each kind of write is, by its name in the report.
+$kinds = [ordered]@{ 'open --cd' = ${function:Test-Open}; 'reconcile' = ${function:Test-Reconcile}; 'baseline put-back' = ${function:Test-PutBack} }
+
+# A program that writes nothing and says 0 takes the place of ws for one write of each kind, right after eight
+# that went well: what those left must not be taken for its own.
+function Test-Control {
+    $world = New-World 'control' $candidateProgram
+    foreach ($kind in $kinds.Keys) {
+        foreach ($n in 1..8) {
+            $run = & $kinds[$kind] $world $n
+            if ($run.Wrong.Count) { Stop-Here "control, ${kind}: a write of the candidate went wrong before the measurement began: $($run.Wrong -join '; ')" $(if ($run.Ended) { $run.Ended.Said }) }
+        }
+        $world.Program = $standInProgram
+        $run = & $kinds[$kind] $world 9
+        $world.Program = $candidateProgram
+        if ($run.Ended.Status -ne 0) { Stop-Here "control, ${kind}: the program that writes nothing says $($run.Ended.Status) and not 0" }
+        if (-not $run.Wrong.Count) { Stop-Here "control, ${kind}: that nothing was written was NOT NOTICED: this script cannot measure it" }
+        Add-Line "control, ${kind}: a write that is skipped, with status 0, is noticed ($($run.Wrong[0]))"
+    }
+}
+
 # --- the runs ------------------------------------------------------------------------------------
 $mine = New-World 'candidate' $candidateProgram
 $other = New-World 'released-0.3.0' $releasedProgram
@@ -432,7 +514,9 @@ foreach ($pair in @(@($mine, $CandidateSays), @($other, $Released.Says))) {
     if ($version.Status -ne 0 -or $version.Said.Trim() -ne $pair[1]) { Stop-Here "$($pair[0].Name): ws --version: status $($version.Status), and it does not say that it is $($pair[1])" }
     Add-Line "$($pair[0].Name): $($pair[1])"
 }
+Add-Line "the candidate was built from: $CandidateBuilt"
 Add-Line "Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), $([Environment]::ProcessorCount) CPUs, $($drive.DriveFormat)"
+Test-Control
 # (In turn, so that what else the PC does meets both alike.)
 foreach ($n in 1..$Runs) {
     $mine = Add-Run 'open --cd' $mine $n (Test-Open $mine $n)
@@ -443,29 +527,40 @@ foreach ($n in 1..$Runs) {
 }
 
 function Format-Ms([double]$Value) { return $Value.ToString('0', $Invariant) }
-$failed = 0
+# (What goes wrong is counted for each of the two by itself.)
+$failed = [ordered]@{ 'candidate' = 0; 'released-0.3.0' = 0 }
 foreach ($key in ($made.Keys | Sort-Object)) {
-    $sorted = [double[]]$made[$key].Times.ToArray()
-    [Array]::Sort($sorted)
-    if (-not $sorted.Count) { $sorted = [double[]]@(0) }
-    $median = $sorted[[int][Math]::Floor(($sorted.Count - 1) / 2)]
-    $slow = @($sorted | Where-Object { $_ -ge 1000 }).Count
+    $name = $key.Substring($key.LastIndexOf(', ') + 2)
     $wrongRuns = @($made[$key].Wrong | ForEach-Object { $_.Split(':')[0] } | Sort-Object -Unique).Count
-    if ($key -match 'candidate') { $failed += $wrongRuns }
-    Add-Line ("{0}: {1} runs, {2} wrong; median {3} ms, p95 {4}, longest {5}; {6} of a second or more" -f $key, $made[$key].Runs, $wrongRuns, (Format-Ms $median), (Format-Ms $sorted[[Math]::Max([int]($sorted.Count * 0.95) - 1, 0)]), (Format-Ms $sorted[-1]), $slow)
+    $failed[$name] += $wrongRuns
+    $times = $made[$key].Times.ToArray()
+    $line = "${key}: $($made[$key].Runs) runs, $wrongRuns wrong"
+    if ($times.Count) {
+        $is = Get-Figures $times
+        $line += "; median $(Format-Ms $is.Median) ms, p95 $(Format-Ms $is.P95), longest $(Format-Ms $is.Longest); $(@($times | Where-Object { $_ -ge 1000 }).Count) of a second or more"
+    }
+    Add-Line $line
     foreach ($why in ($made[$key].Wrong | Select-Object -First 10)) { Add-Line "    $why" }
 }
 # What was kept or left: after writes that all went well there is none.
-foreach ($name in 'candidate', 'released-0.3.0') {
+foreach ($name in @($failed.Keys)) {
     $left = @($worlds | Where-Object { $_.Name -eq $name } | ForEach-Object { Get-Everything $_.Top } | ForEach-Object { $_ } | Where-Object { $_ -is [IO.FileInfo] -and $_.Name -match '\.ws-tmp-' })
     Add-Line "${name}: $($left.Count) temporary or kept files left"
-    if ($name -eq 'candidate') { $failed += $left.Count }
+    $failed[$name] += $left.Count
 }
-if ($failed) { Add-Line "RESULT: NOT ALL WELL ($failed). The words of each run that went wrong are in out\failed-*.txt" }
-else { Add-Line "RESULT: every write of the candidate was what it was to be. (None wrong in $Runs says, with 95 % confidence, fewer than 3 in 100.)" }
+foreach ($name in $failed.Keys) {
+    if ($failed[$name]) { Add-Line "RESULT, ${name}: NOT ALL WELL ($($failed[$name])). The words of each run that went wrong are in out\failed-*.txt" }
+    else { Add-Line "RESULT, ${name}: every write was what it was to be" }
+}
+if (-not $failed['candidate']) {
+    Add-Line "(None wrong in $Runs of a kind. Were these runs independent of one another, that would say, with 95 % confidence: fewer than 3 in 100."
+    Add-Line ' They are not known to be: they were made one after another, on one PC, and one decision of what protects it can hold for all'
+    Add-Line ' of them. So this is what happened here, and no rate for other times or other PCs.)'
+}
 Add-Line '----- end of the report -----'
 Save-Report
 Show ''
 Show "The report is $(Join-Path $at.out 'report.txt'). Nothing was removed: when it has been looked at, run this script with -Remove `"$root`""
-if ($failed) { exit 1 }
+if ($failed['candidate']) { exit 1 }
+if ($failed['released-0.3.0']) { exit 2 }
 exit 0

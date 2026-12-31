@@ -1,0 +1,11 @@
+# noticed-by: interrupted_index an_answer_about_another_checkout_stops_the_apply_the_second_time_too
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -431,6 +431,7 @@
+     let mut model = model::look(&store, home);
+     if let Some(root) = &model.root
+         && !same_path(Path::new(root), home)
++        && false
+     {
+         return Err(Problem::WrongRoot(root.clone()));
+     }

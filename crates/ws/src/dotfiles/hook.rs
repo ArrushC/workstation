@@ -26,7 +26,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use super::backup::{LOCAL_EDIT, NO_BASELINE};
-use super::model::{self, Load};
+use super::model;
 use super::reconcile;
 use super::store::{self, Store};
 use crate::core::{paths, term};
@@ -151,13 +151,7 @@ fn record(refusal: Option<String>) -> u8 {
     let outcome = (|| -> anyhow::Result<()> {
         let mut store = Store::open_default()?;
         let home = paths::home()?;
-        let model = model::load(
-            &store,
-            Load {
-                status: None,
-                home: &home,
-            },
-        );
+        let model = model::look(&store, &home);
         let error = model.errors.first().cloned();
         if let Some(error) = error.or_else(|| reconcile::exposed(&store, &model)) {
             err(&format!("ws baseline: not recorded ({error})"));
@@ -268,44 +262,34 @@ fn check() -> Result<Checked, String> {
     let home = paths::home().map_err(say)?;
     // Templates are not rendered here: that is a call to mise for each, inside mise's own
     // bootstrap. A template that differs is treated as at risk unless the baseline holds it.
-    let model = model::load(
-        &store,
-        Load {
-            status: None,
-            home: &home,
-        },
-    );
+    let model = model::look(&store, &home);
     if let Some(error) = model.errors.first() {
         return Err(error.clone());
     }
     let at_risk = model.items.iter().filter(|it| model::at_risk(it).is_some());
     let at_risk: Vec<String> = at_risk.map(|it| model::tilde(&it.live, &home)).collect();
+    let mut found = Checked {
+        checked: model.items.len(),
+        saved: None,
+        failed: None,
+    };
     if let Some(why) = reconcile::exposed(&store, &model).filter(|_| !at_risk.is_empty()) {
-        let failed = Some(format!("{} ({why})", at_risk.join(", ")));
-        let (checked, saved) = (model.items.len(), None);
-        return Ok(Checked {
-            checked,
-            saved,
-            failed,
-        });
+        found.failed = Some(format!("{} ({why})", at_risk.join(", ")));
+        return Ok(found);
     }
     let (set, failed) = model::snapshot(&model, store.root()).map_err(say)?;
-    let saved = set
+    found.saved = set
         .dir()
         .filter(|_| !set.saved.is_empty())
         .map(|dir| (snapshot_words(&set.counts()), dir.display().to_string()));
-    let failed = (!failed.is_empty()).then(|| {
+    found.failed = (!failed.is_empty()).then(|| {
         let files: Vec<String> = failed
             .iter()
             .map(|(path, why)| format!("{} ({why})", model::tilde(path, &home)))
             .collect();
         files.join("; ")
     });
-    Ok(Checked {
-        checked: model.items.len(),
-        saved,
-        failed,
-    })
+    Ok(found)
 }
 
 /// What a pre-apply snapshot kept, without calling a file a local edit when there was no

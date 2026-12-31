@@ -1,0 +1,14 @@
+# noticed-by: interrupted_index what_is_saved_while_mise_calls_a_template_applied_is_not_recorded
+# noticed-by: interrupted_index what_is_saved_while_mise_calls_a_template_applied_is_kept_by_that_apply
+# noticed-by: interrupted_index what_is_saved_while_mise_is_asked_again_is_not_recorded
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -597,7 +597,7 @@
+     };
+     let unsure = first.items.iter().filter(|it| is_unsure(it));
+     let before: Vec<_> = unsure.map(|it| it.seen[0].clone()).collect();
+-    if before.is_empty() {
++    if true || before.is_empty() {
+         return first;
+     }
+     let mut model = load(store, Load { status: None, home });

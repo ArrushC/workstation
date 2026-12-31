@@ -539,11 +539,15 @@ fn an_apply_stops_where_its_check_says_nothing_and_where_the_index_goes_later() 
     assert!(ended.ok(), "as a rule it goes ahead: {ended:?}");
     assert_eq!(place.changes_by_mise().len(), 1);
     let left = place.interrupt();
+    let asked = place.asked("dot status");
     for more in OVERRIDES {
         let ended = place.ws(&["apply"], more);
         assert_eq!(ended.code, Some(1), "{more:?}: {ended:?}");
         says_interrupted(&ended, &left);
         assert_eq!(place.changes_by_mise().len(), 1, "{more:?}: it was applied");
+        // (Before anything is asked, and with no word of a check that could be done without.)
+        assert_eq!(place.asked("dot status"), asked, "{more:?}: {ended:?}");
+        assert!(!ended.err.contains("WS_NO_BACKUP=1"), "{more:?}: {ended:?}");
     }
 
     for more in OVERRIDES {
@@ -1042,7 +1046,7 @@ fn nor_in_another_repository_or_under_another_spelling() {
             "home/.config/mise/dotfiles/d",
             "home/new/../.config/mise/s",
         ),
-        #[cfg(windows)]
+        // (On Linux they are two directories, unless the disk is one of Windows: that is not told apart.)
         (
             "case",
             "~/Later",
@@ -1098,6 +1102,600 @@ fn nor_in_another_repository_or_under_another_spelling() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// What makes the state directory one that mise manages (the config has another entry by then).
+const IS_MANAGED: &str = "move-away\tfake/then.json\tfake/status.json\n";
+
+/// Have `IS_MANAGED` do that: what mise says then, beside what it says now.
+fn to_be_managed(place: &Place) {
+    let world = &place.world;
+    let said = std::fs::read(world.root.join("fake/status.json")).unwrap();
+    let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+    let source = world.root.join("state");
+    said["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "target": "~/all-of-it", "source": source, "mode": "symlink", "state": "applied",
+        }));
+    world.write("fake/then.json", &said.to_string());
+}
+
+/// What the state directory has of copies of files.
+fn all_copies(place: &Place) -> BTreeMap<PathBuf, String> {
+    let of = |name| place.dotfiles().join(name);
+    let dirs = ["backups", "kept", "blobs"].map(of);
+    let dirs = dirs.iter().filter(|dir| dir.exists());
+    dirs.flat_map(|dir| all_of(dir)).collect()
+}
+
+/// A person takes their time over the picker, and by then the state directory is one that mise manages: whatever is
+/// chosen, no copy is put there, nothing is changed, and that is said. So also where that comes about while the
+/// copies are written: those are there then, and named.
+#[test]
+fn a_state_directory_that_mise_manages_by_now_gets_no_copy() {
+    let mut wrong = Vec::new();
+    for (what, pick, typed) in FROM_A_SESSION {
+        if what.starts_with("edit") {
+            continue; // (it keeps no copy)
+        }
+        for is_late in [false, true] {
+            let case = format!("by-now-{}-{is_late}", what.replace(' ', "-"));
+            let place = edited(&case);
+            to_be_managed(&place);
+            let run = format!("bin/meanwhile{}", std::env::consts::EXE_SUFFIX);
+            let run = place.world.root.join(run);
+            let mut more = Vec::new();
+            if is_late {
+                place.world.write("fake/meanwhile.between", IS_MANAGED);
+                place.world.write("fake/meanwhile.between-at", "\t1\n");
+                more.push(("WS_DEBUG_RUN_AFTER_BACKUP", run.to_str().unwrap()));
+            } else {
+                place.world.write("fake/fzf.between", IS_MANAGED);
+            }
+            let (before, copies) = (place.everything(), all_copies(&place));
+            let ended = place.session(pick, typed, &more);
+            assert!(!place.world.root.join("fake/then.json").exists());
+            let is_said = ended.err.contains("would keep copies of private files");
+            let is_kept = if is_late {
+                ended.out.contains("backup: ")
+            } else {
+                all_copies(&place) == copies
+            };
+            if acted(&place, &before) || !is_said || !is_kept {
+                println!("{case}: {ended:?}");
+                wrong.push(case);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The merge of a conflict is a copy too: none is opened in an editor then.
+#[test]
+fn a_conflict_is_not_opened_where_mise_manages_the_state_directory_by_now() {
+    let place = edited("by-now-conflict");
+    let theirs = "Z\nb\nc\nd\ne\n";
+    place.world.write("home/.config/mise/dotfiles/both", theirs);
+    to_be_managed(&place);
+    place.world.write("fake/fzf.between", IS_MANAGED);
+    let copies = all_copies(&place);
+    let ended = place.session("!key:alt-m:~/.both", "n\n", &[]);
+    assert!(!place.was_started("ws-test-editor"), "{ended:?}");
+    assert_eq!(all_copies(&place), copies, "{ended:?}");
+    assert!(ended.err.contains("nothing was opened: "), "{ended:?}");
+}
+
+/// The same for `ws apply`: by the look after the answer, or by the one after the copies were written. The answer was
+/// given where a copy would be kept, so `WS_NO_BACKUP` does not have it go ahead without one.
+#[test]
+fn an_apply_whose_state_directory_mise_manages_by_now_stops() {
+    let mut wrong = Vec::new();
+    for nth in [2, 3] {
+        for more in [&[][..], &[("WS_NO_BACKUP", "1")]] {
+            let case = format!("by-now-apply-{nth}-{}", more.len());
+            let place = edited(&case);
+            to_be_managed(&place);
+            while_mise_answers(&place, &[(STATUS, nth, IS_MANAGED)]);
+            let copies = all_copies(&place);
+            let ended = answered(&place, more, "y\n");
+            let is_said = ended.err.contains("would keep copies of private files");
+            let is_kept = (all_copies(&place) == copies) == (nth == 2);
+            let is_applied = !place.changes_by_mise().is_empty();
+            if ended.ok() || is_applied || !is_said || !is_kept {
+                println!("{case}: {ended:?}");
+                wrong.push(case);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The state directory itself is another one by then: a link into the checkout, while a person takes their time, and
+/// while mise renders a template for a look that records what agrees.
+#[cfg(unix)]
+#[test]
+fn a_state_directory_that_leads_into_the_checkout_by_now_gets_no_copy() {
+    let moves = "move-away\tstate\thome/.config/mise/dotfiles/state\n\
+                 make-link\tstate\thome/.config/mise/dotfiles/state\n";
+    for (what, pick, typed) in FROM_A_SESSION {
+        if what.starts_with("edit") {
+            continue;
+        }
+        let place = edited(&format!("link-by-now-{}", what.replace(' ', "-")));
+        place.world.write("fake/fzf.between", moves);
+        let copies: Vec<_> = all_copies(&place).into_values().collect();
+        let ended = place.session(pick, typed, &[]);
+        assert!(place.world.root.join("state").is_symlink(), "{ended:?}");
+        let now: Vec<_> = all_copies(&place).into_values().collect();
+        assert_eq!(now, copies, "{what}: {ended:?}");
+        let is_said = ended.err.contains("would keep copies of private files");
+        assert!(is_said, "{what}: {ended:?}");
+        assert!(place.changes_by_mise().is_empty(), "{what}: {ended:?}");
+    }
+    let place = edited("link-by-now-look");
+    for at in ["home/.new", "home/.config/mise/dotfiles/new"] {
+        place.world.write(at, "newer\n");
+    }
+    while_mise_answers(&place, &[("dot diff", 1, moves)]);
+    let before = std::fs::read(place.index()).unwrap();
+    let ended = place.ws(&["reconcile", "--list"], &[]);
+    assert!(place.world.root.join("state").is_symlink(), "{ended:?}");
+    assert_eq!(std::fs::read(place.index()).unwrap(), before, "{ended:?}");
+    assert!(ended.err.contains("nothing is recorded"), "{ended:?}");
+}
+
+/// Of a place that mise manages nobody can say where it leads (it is behind a directory that cannot be entered), so
+/// nobody knows whether the state directory lies in it: no copy is put there.
+#[cfg(unix)]
+#[test]
+fn where_a_managed_place_cannot_be_told_no_copy_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = edited("cannot-be-told");
+    if left::reads_anything(&place.world.root) {
+        return;
+    }
+    let world = &place.world;
+    let said = std::fs::read(world.root.join("fake/status.json")).unwrap();
+    let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+    let source = world.root.join("elsewhere");
+    said["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "target": "~/closed/link", "source": source, "mode": "symlink", "state": "applied",
+        }));
+    world.write("fake/status.json", &said.to_string());
+    let closed = world.home().join("closed");
+    std::fs::create_dir(&closed).unwrap();
+    let before = place.everything();
+    for (args, code) in [
+        (&["baseline", "snapshot"][..], 3),
+        (&["baseline", "record"], 0),
+        (&["reconcile", "--record", "~/.rc", "--yes"], 1),
+    ] {
+        let mode = |mode| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        let ended = place.ws(args, &[]);
+        mode(0o700).unwrap();
+        assert_eq!(ended.code, Some(code), "{args:?}: {ended:?}");
+        assert!(ended.err.contains("cannot be told"), "{args:?}: {ended:?}");
+        assert_eq!(place.everything(), before, "{args:?}: {ended:?}");
+    }
+}
+
+type MakeLink = fn(&Path, &Path) -> bool;
+
+/// A link at `at` to the directory `to`, of each kind that the system has: there are three on Windows, of which the
+/// one for a file does not say where it leads. False: it cannot be made here, which is said.
+fn each_kind_of_link() -> Vec<(&'static str, MakeLink)> {
+    let whole: MakeLink = |at, to| {
+        left::link_to_directory(at, to);
+        true
+    };
+    vec![
+        ("junction", whole),
+        ("file", left::link),
+        #[cfg(windows)]
+        ("directory", |at, to| {
+            let made = std::os::windows::fs::symlink_dir(to, at);
+            if let Err(error) = &made {
+                println!("not shown here: a symbolic link cannot be made ({error})");
+            }
+            made.is_ok()
+        }),
+    ]
+}
+
+/// The state directory is in a directory that mise manages, by way of each kind of link or of none, written as the
+/// entry is or in other letters, and there or not yet: no copy is put there, by the hooks or by a reconcile.
+#[test]
+fn a_state_directory_in_what_mise_manages_is_known_in_every_spelling() {
+    let none = |_: &Path, _: &Path| true;
+    let mut kinds = each_kind_of_link();
+    kinds.push(("no link", none));
+    let mut wrong = Vec::new();
+    for (kind, make) in kinds {
+        for is_there in [true, false] {
+            for is_spelt_alike in [true, false] {
+                let case = format!("spelt-{kind}-{is_there}-{is_spelt_alike}").replace(' ', "-");
+                let place = with_a_directory(&case);
+                let (home, link) = (place.world.home(), place.world.root.join("by-a-link"));
+                if !make(&link, &home.join("d")) {
+                    continue;
+                }
+                let mut state = match kind {
+                    "no link" => home.join("d"),
+                    _ => link,
+                };
+                if !is_spelt_alike {
+                    let name = state.file_name().unwrap().to_str().unwrap();
+                    state = state.with_file_name(name.to_uppercase());
+                    if kind != "no link" && cfg!(unix) {
+                        continue; // (that is no link here, and leads nowhere)
+                    }
+                }
+                state = state.join("ws");
+                if is_there {
+                    std::fs::create_dir_all(home.join("d/ws/dotfiles")).unwrap();
+                }
+                let before = place.everything();
+                let set = [("WS_STATE_DIR", state.to_str().unwrap())];
+                for (args, code) in [
+                    (&["baseline", "snapshot"][..], 3),
+                    (&["baseline", "record"], 0),
+                    (&["reconcile", "--record", "~/.rc", "--yes"], 1),
+                    (&["reconcile", "--merge", "~/.both", "--yes"], 1),
+                ] {
+                    let ended = place.ws(args, &set);
+                    println!("{case}: {args:?}: {:?} {}", ended.code, ended.err);
+                    let is_said = ended.err.contains("would keep copies of private files");
+                    if ended.code != Some(code) || !is_said || place.everything() != before {
+                        wrong.push(format!("{case}: {}", args.join(" ")));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The state directory lies where it may, and a part of it that has the copies is a link into what mise manages, or
+/// into the checkout: they would lie there. No command puts one there, and that is said.
+#[test]
+fn a_link_in_the_state_directory_into_what_mise_manages_gets_no_copy() {
+    let mut wrong = Vec::new();
+    for part in ["backups", "blobs"] {
+        for inside in [
+            "home/d",
+            "home/.config/mise/dotfiles/d",
+            "home/.config/mise",
+        ] {
+            for (kind, make) in each_kind_of_link() {
+                let case = format!("part-{part}-{kind}-{}", inside.replace(['/', '.'], "-"));
+                let place = with_a_directory(&case);
+                let to = place.world.root.join(inside).join("ours");
+                let at = place.dotfiles().join(part);
+                if at.exists() {
+                    std::fs::rename(&at, &to).unwrap();
+                } else {
+                    std::fs::create_dir(&to).unwrap();
+                }
+                if !make(&at, &to) {
+                    continue;
+                }
+                let before = place.everything();
+                for (args, code) in [
+                    (&["baseline", "snapshot"][..], 3),
+                    (&["baseline", "record"], 0),
+                    (&["reconcile", "--record", "~/.rc", "--yes"], 1),
+                    (&["reconcile", "--apply", "~/.rc", "--yes"], 1),
+                ] {
+                    let ended = place.ws(args, &[]);
+                    let is_said = ended.err.contains("would keep copies of private files");
+                    if ended.code != Some(code) || !is_said || place.everything() != before {
+                        println!("{case}: {args:?}: {:?} {}", ended.code, ended.err);
+                        wrong.push(format!("{case}: {}", args.join(" ")));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// While mise renders a template for `ws apply`, the state directory is moved into the checkout, and a link is left
+/// that leads there: the copies come right after that, and are not put there.
+#[cfg(unix)]
+#[test]
+fn a_state_directory_that_leads_into_the_checkout_after_the_render_gets_no_copy() {
+    let place = edited("by-then-rendered");
+    let is_moved = "move-away	state	home/.config/mise/moved
+make-link	state	home/.config/mise/moved
+";
+    while_mise_answers(&place, &[("dot diff", 2, is_moved)]);
+    let before: Vec<String> = all_copies(&place).into_values().collect();
+    let ended = answered(
+        &place,
+        &[],
+        "y
+",
+    );
+    let is_said = ended.err.contains("would keep copies of private files");
+    assert!(!ended.ok() && is_said, "{ended:?}");
+    assert!(place.changes_by_mise().is_empty(), "{ended:?}");
+    let after: Vec<String> = all_copies(&place).into_values().collect();
+    assert_eq!(after, before, "{ended:?}");
+}
+
+/// mise manages the state directory by the time that it has deployed a file. What it deployed is a copy as well, and is
+/// not stored there: that it is not recorded is said, and why.
+#[test]
+fn what_mise_deployed_is_not_stored_where_it_manages_the_state_directory_by_now() {
+    let place = edited("by-then-deployed");
+    let other = TEMPLATE_DIFF.replace("+1,2", "+1,3") + "+alias more=1\n";
+    place.world.write("fake/diff.txt", &other);
+    to_be_managed(&place);
+    while_mise_answers(&place, &[("dot apply", 1, IS_MANAGED)]);
+    let before = (place.blobs(), std::fs::read(place.index()).unwrap());
+    let ended = place.ws(&["reconcile", "--apply", "~/.zshrc", "--yes"], &[]);
+    assert_eq!(place.asked("dot apply"), 1, "{ended:?}");
+    let after = (place.blobs(), std::fs::read(place.index()).unwrap());
+    assert!(before == after, "{ended:?}");
+    assert!(
+        ended.err.contains("would keep copies of private files"),
+        "{ended:?}"
+    );
+    assert!(ended.out.contains("written, but not recorded"), "{ended:?}");
+}
+
+/// A state directory that is the checkout itself: `dotfiles` in it is the repository's, and no store. No command
+/// changes the modes of what is there (one that anybody may read, and a program), also not one that only looks.
+#[cfg(unix)]
+#[test]
+fn the_modes_in_a_checkout_are_not_touched() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = edited("modes");
+    let dir = place.world.checkout().join("dotfiles");
+    place
+        .world
+        .write("home/.config/mise/dotfiles/bin/run", "#!/bin/sh\n");
+    let files = [
+        (dir.clone(), 0o755),
+        (dir.join("bin"), 0o755),
+        (dir.join("bin/run"), 0o755),
+        (dir.join("rc"), 0o644),
+    ];
+    for (path, mode) in &files {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(*mode)).unwrap();
+    }
+    let checkout = place.world.checkout();
+    let state = [("WS_STATE_DIR", checkout.to_str().unwrap())];
+    let mut wrong = Vec::new();
+    for args in [
+        &["baseline", "status"][..],
+        &["reconcile", "--list"],
+        &["baseline", "record"],
+        &["baseline", "snapshot"],
+    ] {
+        let ended = place.ws(args, &state);
+        for (path, mode) in &files {
+            let is = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            if is != *mode {
+                wrong.push(format!(
+                    "{}: {is:o} {}: {:?}",
+                    args.join(" "),
+                    path.display(),
+                    ended.code
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// One that an older `ws` left readable is closed as before, whatever it has.
+#[cfg(unix)]
+#[test]
+fn a_store_that_others_can_read_is_closed_as_before() {
+    use std::os::unix::fs::PermissionsExt;
+    for part in ["baseline.json", "blobs", "backups"] {
+        let place = agreed(&format!("closed-{part}"));
+        let root = place.world.root.join("other").join("dotfiles");
+        let file = if part == "baseline.json" {
+            root.join(part)
+        } else {
+            root.join(part).join("it")
+        };
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "private\n").unwrap();
+        for (path, mode) in [(&file, 0o644), (&root, 0o755)] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        Store::open(&root, &place.home());
+        for (path, mode) in [(&file, 0o600), (&root, 0o700)] {
+            let is = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(is, mode, "{part}: {}", path.display());
+        }
+    }
+}
+
+const BY_HAND: &str = "# me\nresolved by hand\n";
+
+/// The template's live file and what mise renders for it differ in the same line, and the editor writes `BY_HAND`.
+fn with_a_templates_conflict(case: &str) -> Place {
+    let place = edited(case);
+    let diff = TEMPLATE_DIFF.replace("-1,3 +1,2", "-1,2 +1,2");
+    let diff = diff.replace(
+        " alias a=b\n-alias local=1\n",
+        "-alias a=mine\n+alias a=theirs\n",
+    );
+    place.world.write("fake/diff.txt", &diff);
+    place.world.write("home/.zshrc", "# me\nalias a=mine\n");
+    place.world.write("fake/resolved.txt", BY_HAND);
+    place
+        .world
+        .write("fake/ws-test-editor.export", "--resolve\tresolved.txt\n");
+    place
+}
+
+/// Each file with `BY_HAND` in it, but the one that the editor has it from.
+fn made_by_hand(place: &Place) -> Vec<PathBuf> {
+    let fake = place.world.root.join("fake");
+    let has_it = |path: &PathBuf| std::fs::read(path).is_ok_and(|it| it == BY_HAND.as_bytes());
+    let all = all_of(&place.world.root).into_keys();
+    all.filter(|path| !path.starts_with(&fake) && path.is_file() && has_it(path))
+        .collect()
+}
+
+/// What a person made of a template's conflict has no other place than the live file, also once it is written there, and
+/// an apply that runs beside it can write over that: it stays, and is named. (Of any other file it is in the repo, too.)
+#[test]
+fn what_was_made_of_a_templates_conflict_stays_when_it_is_written() {
+    let place = with_a_templates_conflict("template-by-hand");
+    let editor = [("WS_EDITOR", "ws-test-editor --resolve")];
+    let ended = place.session("!key:alt-m:~/.zshrc", "y\n\n", &editor);
+    let live = place.world.home().join(".zshrc");
+    let there = made_by_hand(&place);
+    assert!(there.contains(&live), "{ended:?}");
+    let kept: Vec<&PathBuf> = there.iter().filter(|path| **path != live).collect();
+    assert_eq!(kept.len(), 1, "{ended:?}");
+    assert!(
+        kept[0].starts_with(place.dotfiles().join("kept")),
+        "{kept:?}"
+    );
+    let dir = kept[0].parent().unwrap().display().to_string();
+    assert!(ended.err.contains(&dir), "{ended:?}");
+}
+
+/// `ws apply` has asked, kept its copies and handed over to mise, and mise is not done; in another window a person
+/// resolves a conflict in a template by hand. What mise writes then replaces it: it is still there, and was named.
+#[test]
+fn what_was_made_by_hand_is_not_lost_to_an_apply() {
+    let place = with_a_templates_conflict("beside-an-apply");
+    place.world.write("fake/mise.hold", "50");
+    let mut command = place.command(&["apply"], &[]);
+    command.env_remove("WS_NONINTERACTIVE");
+    command.env("WS_DEBUG_TTY", "1");
+    let mut first = left::start(
+        command, "y
+",
+    );
+    let ready = place.world.root.join("work/mise.ready");
+    while !ready.exists() {
+        assert!(
+            first.child.try_wait().unwrap().is_none(),
+            "it did not hand over to mise"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let editor = [("WS_EDITOR", "ws-test-editor --resolve")];
+    let other = place.session(
+        "!key:alt-m:~/.zshrc",
+        "y
+
+",
+        &editor,
+    );
+    // What mise does in the end.
+    place.world.write(
+        "home/.zshrc",
+        "# me
+alias a=theirs
+",
+    );
+    place.world.write("work/stop", "");
+    let first = first.finish();
+    assert!(
+        first.ok() && place.was_started("ws-test-editor"),
+        "{first:?}"
+    );
+    let there = made_by_hand(&place);
+    assert_eq!(there.len(), 1, "it is lost: {other:?}");
+    let dir = there[0].parent().unwrap().display().to_string();
+    assert!(other.err.contains(&dir), "{other:?}");
+}
+
+/// The disk is full that `ws` writes its words to, which ends it in the middle: what a person has just made of a
+/// conflict is not removed with that.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_was_made_of_a_conflict_outlives_words_that_cannot_be_written() {
+    let mut wrong = Vec::new();
+    for (what, status, is_err) in [
+        ("the plan", "0", false),
+        ("why it is aborted", "3", true),
+        ("where it is kept", "0", true),
+    ] {
+        let place = with_a_templates_conflict(&format!("words-{status}-{is_err}"));
+        place.world.write("fake/ws-test-editor.exit", status);
+        place.world.person(&[], "n\n");
+        let args = ["reconcile", "--merge", "~/.zshrc"];
+        let mut command = place.command(&args, &[("WS_EDITOR", "ws-test-editor --resolve")]);
+        let full = std::fs::File::options()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let typed = std::fs::File::open(place.world.root.join("stdin")).unwrap();
+        let null = std::process::Stdio::null;
+        command.stdin(typed).stdout(null()).stderr(null());
+        if is_err {
+            command.stderr(full);
+        } else {
+            command.stdout(full);
+        }
+        let ended = command.status().unwrap();
+        assert!(place.was_started("ws-test-editor"), "{what}: {ended}");
+        if ended.success() || made_by_hand(&place).len() != 1 {
+            wrong.push(format!("{what}: {ended}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Two reconciles at once. One has had mise asked to deploy a template's live file, and mise is not done; in the other
+/// a person has resolved a conflict in that file by hand. Its result has no other place than that file, and what the
+/// first one keeps a copy of is what was there before: it is not written under mise's hands and lost without a word.
+#[test]
+fn what_was_made_by_hand_is_not_lost_to_another_reconcile() {
+    let place = with_a_templates_conflict("two-at-once");
+    place.world.write("fake/mise.hold", "50");
+    let apply = ["reconcile", "--apply", "~/.zshrc", "--yes"];
+    let mut first = left::start(place.command(&apply, &[]), "");
+    let ready = place.world.root.join("work/mise.ready");
+    while !ready.exists() {
+        assert!(
+            first.child.try_wait().unwrap().is_none(),
+            "it did not ask mise"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    place.world.person(&["!key:alt-m:~/.zshrc"], "y\n\n");
+    let editor = [("WS_EDITOR", "ws-test-editor --resolve")];
+    let command = place.command(&["reconcile"], &editor);
+    let mut other = left::start(command, "y\n\n");
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_millis(1500) {
+        if other.child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // What mise does in the end.
+    place.world.write("home/.zshrc", "# me\nalias a=theirs\n");
+    place.world.write("work/stop", "");
+    let (first, other) = (first.finish(), other.finish());
+    assert!(
+        first.ok() && place.was_started("ws-test-editor"),
+        "{first:?}"
+    );
+    // (Once the other one was done it looked again, and left the file as it was.)
+    assert!(other.err.contains("nothing written"), "{other:?}");
+    let there = made_by_hand(&place);
+    assert_eq!(there.len(), 1, "it is lost: {other:?}");
+    let dir = there[0].parent().unwrap().display().to_string();
+    assert!(other.err.contains(&dir), "{other:?}");
 }
 
 /// mise names no source for a file that it tracks (its real status: `"source": ""`, and `null` in its origin).
@@ -1427,6 +2025,355 @@ fn what_is_saved_while_mise_finishes_is_not_recorded() {
     assert!(!index.contains(&sha(&live)), "{index}");
     let ended = place.ws(&["baseline", "snapshot"], &[]);
     assert!(ended.ok() && ended.out.contains("backed up"), "{ended:?}");
+}
+
+/// The template's live file as a person saved it.
+const SAVED: &str = "# me\nalias a=b\nalias local=1\n";
+
+/// What is done to the world while mise answers, one after another: each `made` is the words of a question, how many
+/// questions with the words of its turn there were by then, those of the turns before it counted, and the steps.
+fn while_mise_answers(place: &Place, made: &[(&str, u32, &str)]) {
+    for (n, (words, nth, steps)) in made.iter().enumerate() {
+        let name = |n| match n {
+            0 => "fake/mise.between".to_string(),
+            n => format!("fake/later-{n}.between"),
+        };
+        let mut steps = steps.to_string();
+        if n + 1 < made.len() {
+            let next = name(n + 1);
+            steps += &format!("move-away\t{next}\tfake/mise.between\n");
+            steps += &format!("move-away\t{next}-at\tfake/mise.between-at\n");
+        }
+        place.world.write(&name(n), &steps);
+        let at = format!("{words}\t{nth}\n");
+        place.world.write(&format!("{}-at", name(n)), &at);
+    }
+}
+
+const STATUS: &str = "dot status --json";
+const IS_SAVED: &str = "move-away\thome/saved\thome/.zshrc\n";
+
+/// From now on, a person saves the template's live file while mise answers for the `nth` time how the managed files
+/// are: mise has looked at that one by then and says that it is applied, and `ws` reads it only afterwards. Asked
+/// again, mise says that it differs.
+fn is_saved_at(place: &Place, nth: u32) {
+    place.mise_says("differs");
+    let fake = place.world.root.join("fake");
+    std::fs::rename(fake.join("status.json"), fake.join("then.json")).unwrap();
+    place.mise_says("applied");
+    place.world.write("home/saved", SAVED);
+    let differs = "move-away\tfake/then.json\tfake/status.json\n";
+    while_mise_answers(
+        place,
+        &[(STATUS, nth, IS_SAVED), (STATUS, nth + 1, differs)],
+    );
+}
+
+/// What the index holds of the template's live file.
+fn recorded(place: &Place) -> Option<String> {
+    let store = Store::open(&place.dotfiles(), &place.home());
+    let content = store.content(".zshrc")?;
+    Some(String::from_utf8(content).unwrap())
+}
+
+/// How many copies of what the person saved there are in the backups.
+fn copies(place: &Place) -> usize {
+    let sets = ws::dotfiles::backup::backup_sets(&place.dotfiles());
+    let copies = sets.iter().flat_map(|(_, entries)| entries);
+    copies
+        .filter(|it| std::fs::read_to_string(&it.backup).unwrap() == SAVED)
+        .count()
+}
+
+/// `agreed`, or the same where nothing was ever recorded.
+fn agreed_or_new(case: &str, is_new: bool) -> Place {
+    let place = agreed(case);
+    if is_new {
+        std::fs::remove_dir_all(place.dotfiles()).unwrap();
+    }
+    place
+}
+
+/// mise says of a template that it is applied, a person saves its live file, and `ws` reads it: that is no content
+/// that mise deployed. It is not recorded, so the next apply asks about it and there is a copy of it before mise
+/// overwrites it; with a record from before and without one, and also where mise cannot show what it would write.
+#[test]
+fn what_is_saved_while_mise_calls_a_template_applied_is_not_recorded() {
+    let mut wrong = Vec::new();
+    let looks: [&[&str]; 2] = [&["baseline", "record"], &["reconcile", "--list"]];
+    for (n, args) in looks.into_iter().enumerate() {
+        for is_new in [false, true] {
+            for is_shown in [true, false] {
+                let case = format!("applied-{n}-{is_new}-{is_shown}");
+                let place = agreed_or_new(&case, is_new);
+                let before = recorded(&place);
+                is_saved_at(&place, 1);
+                if !is_shown {
+                    let rules = "dot status --json\tstatus.json\t0\ndot diff\t\t1\n";
+                    place.world.write("fake/mise.rules", rules);
+                }
+                let ended = place.ws(args, &[]);
+                assert!(ended.ok(), "{case}: {ended:?}");
+                let live = std::fs::read_to_string(place.world.home().join(".zshrc"));
+                assert_eq!(live.unwrap(), SAVED, "{case}");
+                let is_as_before = recorded(&place) == before;
+                // (The others are recorded as ever.)
+                assert!(records(&place.index()).starts_with(&RECORDED.map(String::from)[..4]));
+                // The next apply. (By now mise says that it differs, however often it was asked before.)
+                std::fs::remove_file(place.world.root.join("fake/mise.between-at")).unwrap();
+                let then = place.world.root.join("fake/then.json");
+                if then.exists() {
+                    std::fs::rename(then, place.world.root.join("fake/status.json")).unwrap();
+                }
+                let ended = answered(&place, &[], "y\n");
+                assert_eq!(place.changes_by_mise().len(), 1, "{case}: {ended:?}");
+                let is_asked = ended.out.contains("would overwrite these");
+                let found = (is_as_before, is_asked, copies(&place));
+                if found != (true, true, 1) {
+                    wrong.push(format!("{case}: {found:?}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "(not recorded, asked about, copies): {wrong:#?}"
+    );
+}
+
+/// The same in the apply itself: the hook before it keeps a copy of what was saved then, and `ws apply` asks, also
+/// where the hook will keep none because a caller promised that there is one.
+#[test]
+fn what_is_saved_while_mise_calls_a_template_applied_is_kept_by_that_apply() {
+    let mut wrong = Vec::new();
+    for is_new in [false, true] {
+        let place = agreed_or_new(&format!("applied-hook-{is_new}"), is_new);
+        is_saved_at(&place, 1);
+        let ended = place.ws(&["baseline", "snapshot"], &[]);
+        assert!(ended.ok(), "{ended:?}");
+        if copies(&place) != 1 {
+            wrong.push(format!("the hook, {is_new}: {ended:?}"));
+        }
+        for more in OVERRIDES {
+            let case = format!("applied-apply-{is_new}-{}", more.len());
+            let place = agreed_or_new(&case, is_new);
+            is_saved_at(&place, 1);
+            let ended = answered(&place, more, "n\n");
+            let is_asked = ended.out.contains("would overwrite these");
+            if !is_asked || !place.changes_by_mise().is_empty() {
+                wrong.push(format!("{case}: {ended:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// mise deployed another content than the one on record, so it is asked once more, and that is when a person saves:
+/// mise calls it applied both times, and the file was not the same before and after the second.
+#[test]
+fn what_is_saved_while_mise_is_asked_again_is_not_recorded() {
+    let mut wrong = Vec::new();
+    for args in [["baseline", "record"], ["baseline", "snapshot"]] {
+        for is_new in [false, true] {
+            let case = format!("again-{}-{is_new}", args[1]);
+            let place = agreed_or_new(&case, is_new);
+            place.world.write("home/.zshrc", "# me\nalias a=c\n");
+            let before = recorded(&place);
+            is_saved_at(&place, 2);
+            let ended = place.ws(&args, &[]);
+            assert!(ended.ok(), "{case}: {ended:?}");
+            let kept = usize::from(args[1] == "snapshot");
+            if recorded(&place) != before || copies(&place) != kept {
+                wrong.push(format!("{case}: {:?} {ended:?}", recorded(&place)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// That one is shown with what mise would write there, and is rendered again right before it is applied, as any other:
+/// what is rendered by then may be another content (a variable has changed).
+#[test]
+fn a_template_that_was_saved_meanwhile_is_rendered_again_before_it_is_applied() {
+    for is_other in [false, true] {
+        let place = agreed(&format!("again-rendered-{is_other}"));
+        place.world.write("home/.zshrc", "# me\nalias a=c\n");
+        place.world.write("home/saved", SAVED);
+        let other = TEMPLATE_DIFF.replace("+1,2", "+1,3") + "+alias more=1\n";
+        place.world.write("fake/other.txt", &other);
+        let renders = "move-away\tfake/other.txt\tfake/diff.txt\n";
+        let nth = if is_other { 4 } else { 99 };
+        while_mise_answers(&place, &[(STATUS, 2, IS_SAVED), ("dot diff", nth, renders)]);
+        let ended = place.ws(&["reconcile", "--apply", "~/.zshrc", "--yes"], &[]);
+        assert!(ended.out.contains("-alias local=1"), "{ended:?}");
+        let is_refused = ended.err.contains("what mise renders for ~/.zshrc");
+        assert_eq!((is_refused, ended.ok()), (is_other, !is_other), "{ended:?}");
+        assert_eq!(place.asked("dot apply"), usize::from(!is_other));
+    }
+}
+
+/// What mise says of a template is about its live file as it was then. `ws` read an edit in it before; while mise
+/// answers, the person puts back what mise deployed, with another mode, so mise says that only the mode differs. That
+/// edit is not what mise deployed: it is not recorded, and once it is there again an apply asks about it.
+#[test]
+fn what_was_read_before_mise_rendered_is_not_taken_for_the_render() {
+    let mut wrong = Vec::new();
+    for is_new in [false, true] {
+        let place = agreed_or_new(&format!("only-the-mode-{is_new}"), is_new);
+        let before = recorded(&place);
+        place.mise_says("differs");
+        place.world.write("home/.zshrc", SAVED);
+        place.world.write("home/saved", "# me\nalias a=b\n");
+        let mode =
+            "dotfile differs: ~/.zshrc\n  permissions differ: 0600 (current) -> 0644 (desired)\n";
+        place.world.write("fake/diff.txt", mode);
+        while_mise_answers(&place, &[("dot diff", 1, IS_SAVED)]);
+        let ended = place.ws(&["reconcile", "--list"], &[]);
+        assert!(ended.ok() && place.asked("dot diff") == 1, "{ended:?}");
+        let is_as_before = recorded(&place) == before;
+        place.world.write("home/.zshrc", SAVED);
+        place.world.write("fake/diff.txt", TEMPLATE_DIFF);
+        let ended = answered(&place, &[], "n\n");
+        let is_asked = ended.out.contains("would overwrite these");
+        if !is_as_before || !is_asked {
+            wrong.push(format!(
+                "{is_new}: {:?}, asked: {is_asked}",
+                recorded(&place)
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// mise is asked a second time where a template's content is not on record, and by then it names another checkout: what
+/// is judged is that answer, so it is that one's root that counts. No variable lets it pass.
+#[test]
+fn an_answer_about_another_checkout_stops_the_apply_the_second_time_too() {
+    let mut wrong = Vec::new();
+    for more in OVERRIDES {
+        let place = agreed(&format!("another-root-{}", more.len()));
+        place.world.write("home/.zshrc", "# me\nalias a=c\n");
+        let said = std::fs::read(place.world.root.join("fake/status.json")).unwrap();
+        let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+        for file in said["files"].as_array_mut().unwrap() {
+            file["origin"]["config_root"] = serde_json::json!(place.world.root.join("elsewhere"));
+        }
+        place.world.write("fake/then.json", &said.to_string());
+        while_mise_answers(&place, &[(STATUS, 2, IS_MANAGED)]);
+        let ended = answered(&place, more, "y\n");
+        let is_said = ended.err.contains("it would apply the wrong checkout");
+        if ended.ok() || !is_said || !place.changes_by_mise().is_empty() {
+            wrong.push(format!("{more:?}: {ended:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// mise names another checkout, and is asked a second time because of a template; then it says nothing that can be read,
+/// or names no checkout at all. What it had said is not forgotten: no variable lets that apply go ahead.
+#[test]
+fn another_checkout_is_not_forgotten_where_mise_says_nothing_after_that() {
+    let mut wrong = Vec::new();
+    for then in ["nothing", "{\"files\": []}"] {
+        for (n, more) in OVERRIDES.into_iter().enumerate() {
+            let place = agreed(&format!("root-then-{}-{n}", then.len()));
+            place.world.write("home/.zshrc", "# me\nalias a=c\n");
+            let at = place.world.root.join("fake/status.json");
+            let said = std::fs::read(&at).unwrap();
+            let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+            let elsewhere = place.world.root.join("elsewhere");
+            for file in said["files"].as_array_mut().unwrap() {
+                file["origin"]["config_root"] = serde_json::json!(elsewhere);
+            }
+            std::fs::write(&at, said.to_string()).unwrap();
+            place.world.write("fake/then.json", then);
+            while_mise_answers(&place, &[(STATUS, 2, IS_MANAGED)]);
+            let ended = answered(&place, more, "y\n");
+            let is_said = ended.err.contains("it would apply the wrong checkout");
+            if ended.ok() || !is_said || !place.changes_by_mise().is_empty() {
+                wrong.push(format!("{then} {more:?}: {ended:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// mise says that a source is missing, and it is there again when `ws` looks: mise would write it. So what a person
+/// has in the live file counts as any other edit, and the hook keeps a copy.
+#[test]
+fn a_source_that_is_there_again_is_not_missing() {
+    let place = edited("there-again");
+    place.mise_says("source_missing");
+    let ended = answered(&place, &[], "n\n");
+    assert!(ended.out.contains("would overwrite these"), "{ended:?}");
+    let ended = place.ws(&["baseline", "snapshot"], &[]);
+    assert!(ended.ok() && copies(&place) == 1, "{ended:?}");
+    // (And where it is missing nothing is asked, as before: mise refuses the whole apply.)
+    for (source, _, _) in FILES {
+        std::fs::remove_file(place.world.checkout().join(source)).unwrap();
+    }
+    std::fs::remove_file(place.world.checkout().join("dotfiles/zshrc.tera")).unwrap();
+    let ended = answered(&place, &[], "");
+    assert!(
+        ended.out.contains("no local edit would be overwritten"),
+        "{ended:?}"
+    );
+}
+
+/// By the last look mise cannot say what it manages: then nobody knows where the copies would go, and nothing is
+/// changed, also where mise itself is to write nothing.
+#[test]
+fn where_mise_says_nothing_by_the_last_look_nothing_is_changed() {
+    for args in [
+        ["--record", "~/.rc"],
+        ["--merge", "~/.both"],
+        ["--apply", "~/.rc"],
+    ] {
+        for nth in [2, 3] {
+            let place = edited(&format!("says-nothing{}-{nth}", args[0]));
+            place
+                .world
+                .write("fake/no.rules", "dot status --json\t\t1\n");
+            while_mise_answers(
+                &place,
+                &[(STATUS, nth, "move-away\tfake/no.rules\tfake/mise.rules\n")],
+            );
+            let before = place.everything();
+            let ended = place.ws(&["reconcile", args[0], args[1], "--yes"], &[]);
+            assert!(place.everything() == before, "{args:?} {nth}: {ended:?}");
+            let is_said =
+                ended.err.contains("nothing written") && ended.err.contains("what mise says");
+            assert!(!ended.ok() && is_said, "{args:?} {nth}: {ended:?}");
+        }
+    }
+}
+
+/// What mise did deploy is recorded as ever, the first time too; and mise is asked twice only where a template's live
+/// file is not what is on record.
+#[test]
+fn a_template_that_is_applied_is_recorded_as_before() {
+    let place = agreed("applied-as-ever");
+    let asked = |args: &[&str]| {
+        let before = place.asked("dot status --json");
+        let ended = place.ws(args, &[]);
+        assert!(ended.ok() && ended.err.is_empty(), "{args:?}: {ended:?}");
+        (place.asked("dot status --json") - before, ended)
+    };
+    assert_eq!(asked(&["baseline", "record"]).0, 1);
+    assert_eq!(asked(&["baseline", "snapshot"]).0, 1);
+    let deployed = "# me\nalias a=c\n";
+    place.world.write("home/.zshrc", deployed);
+    let (times, ended) = asked(&["baseline", "snapshot"]);
+    let is_kept = !ended.out.contains("nothing to back up");
+    assert!(times == 2 && !is_kept, "{times}: {ended:?}");
+    let (times, ended) = asked(&["reconcile", "--list"]);
+    let is_listed = ended.out.contains("~/.zshrc");
+    assert!(times == 2 && !is_listed, "{times}: {ended:?}");
+    assert_eq!(recorded(&place).as_deref(), Some(deployed));
+    assert_eq!(asked(&["baseline", "record"]).0, 1);
+    std::fs::remove_dir_all(place.dotfiles()).unwrap();
+    assert_eq!(asked(&["baseline", "record"]).0, 2);
+    assert_eq!(records(&place.index()), RECORDED);
 }
 
 /// The store's directory is a link that leads nowhere now (what it leads to may be away): that is said, not that

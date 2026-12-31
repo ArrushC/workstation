@@ -1,0 +1,11 @@
+# noticed-by: interrupted_index what_was_read_before_mise_rendered_is_not_taken_for_the_render
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -255,7 +255,6 @@
+             }
+             match render(&item.entry, item.live_data.as_deref()) {
+                 // (mise's words are about the file as it was then, and not as it was read before.)
+-                Ok(_) if !fs::is_as_seen(&item.seen[0]) => item.note = fs::SAVED.into(),
+                 Ok(rendered) => {
+                     item.intended = Some(rendered);
+                     item.intended_known = true;

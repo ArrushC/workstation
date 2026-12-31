@@ -635,7 +635,17 @@ impl Store {
     /// file the Python locks the same way, so the two exclude each other. It goes when the
     /// process does, so a crash never leaves the store locked.
     pub fn lock(&self) -> Result<StoreLock, String> {
-        let path = self.root.join("baseline.lock");
+        self.lock_file("baseline.lock")
+    }
+
+    /// The same for two `ws reconcile` that change dotfiles: one after another. (Held while mise writes one,
+    /// and while the index is saved under its own lock. An apply does not take it.)
+    pub fn lock_changes(&self) -> Result<StoreLock, String> {
+        self.lock_file("reconcile.lock")
+    }
+
+    fn lock_file(&self, name: &str) -> Result<StoreLock, String> {
+        let path = self.root.join(name);
         let open = || -> std::io::Result<File> {
             fs::private_dir(&self.root)?;
             let mut options = std::fs::OpenOptions::new();
@@ -650,15 +660,15 @@ impl Store {
         let file = open().map_err(|error| format!("can't open {} ({error})", path.display()))?;
         let deadline = Instant::now() + self.lock_timeout;
         loop {
-            match file.try_lock() {
+            let why = match file.try_lock() {
                 Ok(()) => return Ok(StoreLock { file }),
-                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::WouldBlock) => "another ws held".to_string(),
                 // Tried again until the deadline, as the Python does with any error here.
-                Err(std::fs::TryLockError::Error(_)) => {}
-            }
+                Err(std::fs::TryLockError::Error(error)) => format!("no lock ({error}) on"),
+            };
             if Instant::now() > deadline {
                 return Err(format!(
-                    "another ws held {} for {:.0}s",
+                    "{why} {} for {:.0}s",
                     path.display(),
                     self.lock_timeout.as_secs_f64()
                 ));
@@ -706,7 +716,9 @@ pub fn secure(root: &Path) {
         let loose = |path: &Path| {
             std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o077 != 0)
         };
-        if !root.is_dir() || !loose(root) {
+        // (Nor is anything touched in a directory that has only the name of a store: a checkout has a `dotfiles`.)
+        let ours = ["baseline.json", "blobs", "backups"];
+        if !ours.iter().any(|name| root.join(name).exists()) || !loose(root) {
             return;
         }
         fn walk(dir: &Path) {

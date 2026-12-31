@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index a_state_directory_that_mise_manages_by_now_gets_no_copy
+# noticed-by: interrupted_index a_conflict_is_not_opened_where_mise_manages_the_state_directory_by_now
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1298,7 +1298,7 @@
+ pub(crate) fn placed(store: &Store, home: &Path) -> Result<Model, String> {
+     let model = model::load(store, Load { status: None, home });
+     let error = model.errors.first().cloned();
+-    let why = error.or_else(|| exposed(store, &model));
++    let why = error;
+     why.map_or(Ok(model), Err)
+ }
+ 

@@ -1,12 +1,12 @@
 # noticed-by: interrupted_index nor_in_another_repository_or_under_another_spelling
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1262,7 +1262,7 @@
-     };
-     let (own, repo) = (real(store.root()), paths::repo().ok());
-     let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
--    let mut around = managed.chain(&model.others).chain(&repo);
-+    let mut around = managed.chain(model.others.iter().take(0)).chain(&repo);
-     // (What has no name has nothing in it: mise names no source for a file that it tracks.)
-     let dir = around.find(|dir| !dir.as_os_str().is_empty() && own.starts_with(real(dir)))?;
-     Some(format!(
+@@ -1276,7 +1276,7 @@
+         let own = own.into_iter().collect::<Result<Vec<_>, _>>()?;
+         let repo = paths::repo().ok();
+         let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
+-        let around = managed.chain(&model.others).chain(&repo);
++        let around = managed.chain(model.others.iter().take(0)).chain(&repo);
+         // (What has no name has nothing in it: mise names no source for a file that it tracks.)
+         for dir in around.filter(|dir| !dir.as_os_str().is_empty()) {
+             let managed = real(dir)?;

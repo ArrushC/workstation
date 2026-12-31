@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_link_in_the_state_directory_into_what_mise_manages_gets_no_copy
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1272,7 +1272,7 @@
+     };
+     let is_safe = || {
+         // (A person can have made a link of what is in the store, too. `kept` takes none.)
+-        let own = ["", "backups", "blobs"].map(|name| real(&store.root().join(name)));
++        let own = [""].map(|name| real(&store.root().join(name)));
+         let own = own.into_iter().collect::<Result<Vec<_>, _>>()?;
+         let repo = paths::repo().ok();
+         let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);

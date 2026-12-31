@@ -627,6 +627,8 @@ fn rename_over(
 /// between the look and the rename, two calls after one another, is put in place. That is an error then:
 /// the system knows the name that the file which was made has, or had last.
 fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
+    #[cfg(test)]
+    cut_short::reached("to be renamed");
     #[cfg(debug_assertions)]
     if let Some(error) = refused_for_a_test(&temp.path, to) {
         return Err(error);
@@ -666,19 +668,26 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
 fn whole_path(path: &Path) -> io::Result<PathBuf> {
     let path = std::path::absolute(path)?;
     // (Some drivers of virtual disks cannot say it: then as it is.)
-    Ok(resolved(beside(&path)).join(path.file_name().unwrap_or_default()))
+    let dir = resolved(beside(&path)).unwrap_or(beside(&path).to_path_buf());
+    Ok(dir.join(path.file_name().unwrap_or_default()))
 }
 
-/// `path` with every link followed, also where it, or a part of it, is not there yet.
-pub fn resolved(path: &Path) -> PathBuf {
-    let path = std::path::absolute(path).unwrap_or(path.to_path_buf());
-    let there = |dir: &Path| Some((dir.canonicalize().ok()?, path.strip_prefix(dir).ok()?));
-    let found = path.ancestors().find_map(there);
-    let (dir, rest) = found.unwrap_or((path.clone(), Path::new("")));
-    // (After what is not there `..` leads back, to what may be there.)
-    rest.components().fold(dir, |at, part| match part {
-        std::path::Component::ParentDir => at.parent().unwrap_or(&at).to_path_buf(),
-        part => at.join(part).canonicalize().unwrap_or(at.join(part)),
+/// `path` with every link followed, also where it, or a part of it, is not there yet (a link to nowhere counts as
+/// such a part). Where something that is there does not say where it leads, that is an error.
+pub fn resolved(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if let Ok(real) = path.canonicalize() {
+        return Ok(real);
+    }
+    let root = path.ancestors().last().unwrap_or(&path);
+    let rest = path.strip_prefix(root).unwrap_or(&path).components();
+    rest.fold(root.canonicalize(), |at, part| match (at?, part) {
+        // (After what is not there `..` leads back, to what may be there.)
+        (at, std::path::Component::ParentDir) => Ok(at.parent().unwrap_or(&at).to_path_buf()),
+        (at, part) => match at.join(part).canonicalize() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(at.join(part)),
+            real => real,
+        },
     })
 }
 
@@ -810,7 +819,8 @@ pub(crate) mod cut_short {
 
     /// Do `what` once, when `point` is reached next: "installed" (one was put back, and is not
     /// looked at yet), "unread" (a file could not be read to compare it), "refused" (Windows
-    /// refused a rename, which is tried again).
+    /// refused a rename, which is tried again), "to be renamed", "to be changed" (a reconcile has
+    /// looked at everything, and writes next).
     pub(crate) fn at(point: &'static str, what: impl FnOnce() + 'static) {
         AT.with_borrow_mut(|all| all.push((point, Box::new(what))));
     }
@@ -1382,7 +1392,7 @@ mod tests {
         // (One of the other kind does not say on Windows where it leads.)
         #[cfg(windows)]
         std::os::windows::fs::symlink_dir(dir.join("real"), dir.join("link")).unwrap();
-        let is = |path: &str| resolved(&dir.join(path));
+        let is = |path: &str| resolved(&dir.join(path)).unwrap();
         assert_eq!(is("link/in"), dir.join("real/in"));
         assert_eq!(is("link/new/one"), dir.join("real/new/one"));
         assert_eq!(is("new/one/../two"), dir.join("new/two"));
@@ -1390,9 +1400,45 @@ mod tests {
         assert_eq!(is("new/../link/later"), dir.join("real/later"));
         #[cfg(unix)]
         for path in ["/ws-is-not-there/../../one", "/../one"] {
-            assert_eq!(resolved(Path::new(path)), Path::new("/one"), "{path}");
+            let real = resolved(Path::new(path)).unwrap();
+            assert_eq!(real, Path::new("/one"), "{path}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Something is there and does not say where it leads: that is not guessed, neither for it nor for what may be
+    /// below it.
+    #[test]
+    fn where_nobody_can_say_what_a_path_is_that_is_an_error() {
+        let dir = scratch("unclear").canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("closed").join("in")).unwrap();
+        #[cfg(unix)]
+        let _open = {
+            use std::os::unix::fs::PermissionsExt;
+            struct Open(PathBuf);
+            impl Drop for Open {
+                fn drop(&mut self) {
+                    let mode = std::fs::Permissions::from_mode(0o700);
+                    std::fs::set_permissions(&self.0, mode).unwrap();
+                }
+            }
+            let mode = std::fs::Permissions::from_mode(0o000);
+            std::fs::set_permissions(dir.join("closed"), mode).unwrap();
+            Open(dir.join("closed"))
+        };
+        #[cfg(unix)]
+        let unclear = ["closed/in", "closed/new", "closed/new/one"];
+        // (A link for a file that leads to a directory.)
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(dir.join("closed"), dir.join("link")).unwrap();
+        #[cfg(windows)]
+        let unclear = ["link", "link/new", "link/new/one"];
+        for path in unclear {
+            let is = resolved(&dir.join(path));
+            println!("{path}: {is:?}");
+            assert!(is.is_err(), "{path}: {is:?}");
+        }
+        assert_eq!(resolved(&dir.join("new/one")).unwrap(), dir.join("new/one"));
     }
 
     /// One is put back, and only where just those bytes were read again at its place that is a success.

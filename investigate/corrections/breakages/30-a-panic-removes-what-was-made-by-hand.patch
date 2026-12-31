@@ -1,0 +1,13 @@
+# noticed-by: lib dotfiles::reconcile::tests::what_was_made_by_hand_outlives_a_panic
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -563,7 +563,9 @@
+ /// `true` on success. `false` with nothing written when the plan is stale, is not one that
+ /// may run, or a backup could not be taken. What a person made of conflicts stays then, and of a template's always.
+ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool {
++    let work = p.resolved.take().map(std::mem::ManuallyDrop::into_inner);
+     let is_done = carry_out(p, store, home, quiet);
++    p.resolved = work.map(std::mem::ManuallyDrop::new);
+     // (Of a template it is in the live file alone, and an apply that runs beside this can write over that.)
+     settle(p.resolved.take(), is_done && !p.item.entry.template());
+     is_done

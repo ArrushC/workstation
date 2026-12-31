@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_template_that_was_saved_meanwhile_is_rendered_again_before_it_is_applied
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -501,7 +501,7 @@
+     // made while mise renders is then seen by the file check that follows it.
+     if item.entry.template()
+         && item.intended_known
+-        && (item.entry.state != "applied" || item.intended != item.live_data)
++        && item.entry.state != "applied"
+         && matches!(p.action, "apply" | "merge")
+     {
+         let again = model::render(&item.entry, item.live_data.as_deref()).ok();

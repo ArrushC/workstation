@@ -1,0 +1,12 @@
+# noticed-by: lib dotfiles::model::tests::a_source_that_comes_back_meanwhile_is_a_change
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -1058,7 +1058,7 @@
+     let live = item.live_data.as_ref()?;
+     // (As it was read, not as it is by now: the answer is the same each time, and who looks again sees the change.)
+     let was_there = item.seen.get(1).is_none_or(|(_, seen)| seen.is_some());
+-    if item.class() == Class::SourceMissing && !was_there {
++    if item.class() == Class::SourceMissing && (was_there || true) && !item.source.exists() {
+         return None; // mise refuses the whole apply and writes nothing
+     }
+     if item.intended_known && item.intended.as_ref() == Some(live) {

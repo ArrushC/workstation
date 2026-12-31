@@ -90,8 +90,9 @@ pub struct Plan<'a> {
     pub ok: bool,
     /// A merge whose conflicts nobody has resolved yet: never executable as it is.
     pub conflicts: u32,
-    /// Where what a person made of the conflicts lies until it is written.
-    pub(crate) resolved: Option<Scratch>,
+    /// Where what a person made of the conflicts lies until it is written, and of a template's after that too. (Only
+    /// `settle` removes it: a failure of any other kind does not.)
+    pub(crate) resolved: Option<std::mem::ManuallyDrop<Scratch>>,
 }
 
 impl Plan<'_> {
@@ -490,9 +491,9 @@ type Checked = Vec<(PathBuf, Option<Vec<u8>>)>;
 /// Why a plan is no longer what would happen, when it is not: something it was made from
 /// has changed. Every file the item was read from (content and mode: rewritten, created,
 /// deleted, re-moded); for a template, mise's render, asked again, so a change to the
-/// template or to a variable it uses shows; for a merge, the baseline it merged from. And, last,
-/// whether anything may be changed at all (`store::refuses`).
-fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
+/// template or to a variable it uses shows; for a merge, the baseline it merged from; and where copies
+/// are kept (`placed`). And, last, whether anything may be changed at all (`store::refuses`).
+fn stale(p: &Plan, store: &Store, home: &Path) -> Result<Checked, String> {
     let item = p.item;
     let mut moved = Vec::new();
     // The slow checks first (each is a process or a read of the index), so that the files
@@ -500,7 +501,7 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
     // made while mise renders is then seen by the file check that follows it.
     if item.entry.template()
         && item.intended_known
-        && item.entry.state != "applied"
+        && (item.entry.state != "applied" || item.intended != item.live_data)
         && matches!(p.action, "apply" | "merge")
     {
         let again = model::render(&item.entry, item.live_data.as_deref()).ok();
@@ -511,36 +512,19 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
             ));
         }
     }
-    if let Some(target) = &p.mise_apply {
-        // mise applies whatever its config says this target is now. Ask it again: the same
-        // target must still be one entry, of the same kind, from the same source.
-        match model::status() {
-            Ok(doc) => {
-                let same: Vec<bool> = doc
-                    .get("files")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|file| file.get("target").and_then(Value::as_str) == Some(target))
-                    .map(|file| {
-                        let source = file
-                            .get("origin")
-                            .and_then(|origin| origin.get("source"))
-                            .and_then(Value::as_str)
-                            .filter(|source| !source.is_empty())
-                            .or_else(|| file.get("source").and_then(Value::as_str))
-                            .unwrap_or_default();
-                        model::expand(source, home) == item.entry.source
-                            && file.get("mode").and_then(Value::as_str)
-                                == Some(item.entry.mode.as_str())
-                    })
-                    .collect();
-                if same != [true] {
-                    moved.push(format!("what mise's config says {target} is"));
-                }
+    match placed(store, home) {
+        // mise applies whatever its config says this target is now: the same target must still
+        // be one entry, of the same kind, from the same source.
+        Ok(now) if p.mise_apply.is_some() => {
+            let was = &item.entry;
+            let of_it = now.entries.iter().filter(|it| it.target == was.target);
+            let same = of_it.map(|it| it.source == was.source && it.mode == was.mode);
+            if same.collect::<Vec<_>>() != [true] {
+                moved.push(format!("what mise's config says {} is", was.target));
             }
-            Err(why) => moved.push(format!("mise's status (it can't be read now: {why})")),
         }
+        Ok(_) => {}
+        Err(why) => moved.push(format!("where copies are kept, or what mise says ({why}),")),
     }
     if p.action == "merge" {
         let on_disk = Store::open_default()
@@ -577,24 +561,27 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
 
 /// Check nothing the plan was made from has changed, back up, write, record the baseline.
 /// `true` on success. `false` with nothing written when the plan is stale, is not one that
-/// may run, or a backup could not be taken. What a person made of conflicts stays then.
+/// may run, or a backup could not be taken. What a person made of conflicts stays then, and of a template's always.
 pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool {
     let is_done = carry_out(p, store, home, quiet);
-    if !is_done {
-        keep(p.resolved.take());
-    }
+    // (Of a template it is in the live file alone, and an apply that runs beside this can write over that.)
+    settle(p.resolved.take(), is_done && !p.item.entry.template());
     is_done
 }
 
 /// A person said no to the plan.
 pub fn declined(p: &mut Plan) {
+    settle(p.resolved.take(), false);
     println!("nothing changed");
-    keep(p.resolved.take());
 }
 
-/// Keep what a person made of conflicts, if there were any, and say where it is.
-fn keep(work: Option<Scratch>) {
-    if let Some(work) = work.map(std::mem::ManuallyDrop::new) {
+/// What a person made of conflicts, if there were any: removed where nobody needs it any more, else kept, and it is
+/// said where.
+fn settle(work: Option<std::mem::ManuallyDrop<Scratch>>, is_over: bool) {
+    let Some(work) = work else { return };
+    if is_over {
+        drop(std::mem::ManuallyDrop::into_inner(work));
+    } else {
         let dir = work.0.display();
         red_err(&format!("what you made of the conflicts is kept: {dir}"));
     }
@@ -657,7 +644,15 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
             return false;
         }
     }
-    let now = match stale(p, home) {
+    // (What another `ws reconcile` writes meanwhile may be in no copy of either, and this one could replace it.)
+    let _alone = match store.lock_changes() {
+        Ok(lock) => lock,
+        Err(why) => {
+            red_err(&format!("nothing written: {why}"));
+            return false;
+        }
+    };
+    let now = match stale(p, store, home) {
         Ok(now) => now,
         Err(moved) => {
             red_err(&format!(
@@ -735,7 +730,7 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         fs::seen_at_last(&w.path, u64::MAX).map_err(why)
     };
     let before: Result<Vec<_>, _> = p.writes.iter().map(seen).collect();
-    let still = stale(p, home).map_err(|moved| {
+    let still = stale(p, store, home).map_err(|moved| {
         format!(
             "{moved} changed while the backup was being written, so the plan no longer shows what would \
              be written. Look at it again and choose afresh."
@@ -828,7 +823,9 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         }
         None => {}
     }
-    let is_unsaved = !store.save() && !store.read_only();
+    // (The baseline is a copy as well, and mise can have taken a while.)
+    let is_placed = placed(store, home).map_err(|why| term::warn(&why));
+    let is_unsaved = (is_placed.is_err() || !store.save()) && !store.read_only();
     if is_unsaved {
         term::warn(&format!(
             "the baseline of {} could not be saved, as said above; the files were written. The next \
@@ -884,8 +881,17 @@ pub(crate) use crate::core::fs::Scratch;
 
 /// Open the merge result in the editor until no conflict markers are left, and return the
 /// plan for what the person saved. `None`: aborted, nothing to write.
-pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) -> Option<Plan<'a>> {
+pub fn resolve_conflicts<'a>(
+    p: &Plan<'a>,
+    store: &Store,
+    editor: Option<&str>,
+    home: &Path,
+) -> Option<Plan<'a>> {
     if store::refuses("nothing was opened") {
+        return None;
+    }
+    if let Err(why) = placed(store, home) {
+        red_err(&format!("nothing was opened: {why}"));
         return None;
     }
     let item = p.item;
@@ -899,6 +905,7 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
     let path = scratch.0.join(format!("{name}.merged"));
     let begun = fs::atomic_write(&path, &merged, Some(fs::PRIVATE));
     begun.map_err(fails).ok()?;
+    let scratch = std::mem::ManuallyDrop::new(scratch);
     let data = loop {
         let ended = ui::edit(std::slice::from_ref(&path), editor);
         let is_fine = ended.is_some_and(|status| status.success());
@@ -915,9 +922,8 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
         eprintln!("ws: {why}, so the merge is aborted: nothing written");
         // (Also what the editor had not saved, where it has left that in a file of its own.)
         let has_more = fs::entries(&scratch.0).map_or(true, |all| all.len() > 1);
-        if has_more || fs::read_bytes(&path).ok().flatten().as_ref() != Some(&merged) {
-            keep(Some(scratch));
-        }
+        let is_same = fs::read_bytes(&path).ok().flatten().as_ref() == Some(&merged);
+        settle(Some(scratch), is_same && !has_more);
         return None;
     };
     let mut fresh = Plan {
@@ -1253,39 +1259,61 @@ fn die(message: &str) -> ExitCode {
 }
 
 /// Why nothing may be put in the store: it lies in a directory that is an entry of mise's, on either side, or in
-/// the checkout, links followed, or would once it is made. It has copies of private files, which would be deployed,
-/// recorded as dotfiles or committed.
+/// the checkout, links followed, or would once it is made; or that cannot be told. It has copies of private files,
+/// which would be deployed, recorded as dotfiles or committed.
 pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
-    // (Windows takes no notice of case, and of what is not there yet nothing else says how it is written.)
+    // (Some disks take no notice of case, also on Linux those of Windows: so none is taken of it here.)
     let real = |dir: &Path| match fs::resolved(dir) {
-        dir if cfg!(windows) => PathBuf::from(dir.to_string_lossy().to_lowercase()),
-        dir => dir,
+        Ok(real) => Ok(PathBuf::from(real.to_string_lossy().to_uppercase())),
+        Err(error) => Err(format!(
+            "where {} leads cannot be told ({error})",
+            dir.display()
+        )),
     };
-    let (own, repo) = (real(store.root()), paths::repo().ok());
-    let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
-    let mut around = managed.chain(&model.others).chain(&repo);
-    // (What has no name has nothing in it: mise names no source for a file that it tracks.)
-    let dir = around.find(|dir| !dir.as_os_str().is_empty() && own.starts_with(real(dir)))?;
+    let is_safe = || {
+        // (A person can have made a link of what is in the store, too. `kept` takes none.)
+        let own = ["", "backups", "blobs"].map(|name| real(&store.root().join(name)));
+        let own = own.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let repo = paths::repo().ok();
+        let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
+        let around = managed.chain(&model.others).chain(&repo);
+        // (What has no name has nothing in it: mise names no source for a file that it tracks.)
+        for dir in around.filter(|dir| !dir.as_os_str().is_empty()) {
+            let managed = real(dir)?;
+            if own.iter().any(|own| own.starts_with(&managed)) {
+                return Err(format!("its state directory leads into {}", dir.display()));
+            }
+        }
+        Ok(())
+    };
+    let why = is_safe().err()?;
     Some(format!(
-        "ws would keep copies of private files in {}, which mise manages or git has. Have its state directory \
-         elsewhere (WS_STATE_DIR), and look at what is in this one by now",
-        dir.display()
+        "ws would keep copies of private files in what mise manages or git has, or may: {why}. Have its state \
+         directory elsewhere (WS_STATE_DIR), and look at what is in this one by now"
     ))
+}
+
+/// What mise manages now, where copies may be kept in the store; or why that is not so, or cannot be told. It is asked
+/// right before they are written: since the last look a person may have taken their time over a question.
+pub(crate) fn placed(store: &Store, home: &Path) -> Result<Model, String> {
+    let model = model::load(store, Load { status: None, home });
+    let error = model.errors.first().cloned();
+    let why = error.or_else(|| exposed(store, &model));
+    why.map_or(Ok(model), Err)
 }
 
 /// What there is to reconcile, and what agrees by now recorded. Where the store is `exposed` nothing is
 /// recorded, and that is an error where something is `to_change`.
 pub(crate) fn looked_at(store: &mut Store, home: &Path, to_change: bool) -> Model {
-    let mut model = model::load(store, Load { status: None, home });
-    let exposed = exposed(store, &model);
-    if let Some(why) = exposed.as_ref().filter(|_| to_change) {
-        model.errors.push(format!("nothing was changed: {why}"));
+    let mut model = model::look(store, home);
+    if !model.errors.is_empty() {
+        return model;
     }
-    if model.errors.is_empty() {
-        model.render_templates();
-        if let Some(why) = exposed {
-            term::warn(&format!("nothing is recorded: {why}"));
-        } else {
+    model.render_templates();
+    match exposed(store, &model) {
+        Some(why) if to_change => model.errors.push(format!("nothing was changed: {why}")),
+        Some(why) => term::warn(&format!("nothing is recorded: {why}")),
+        None => {
             model::record_agreed(&model, store, "observe");
         }
     }
@@ -1396,7 +1424,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
                         failed = true;
                         continue;
                     }
-                    match resolve_conflicts(&p, editor.as_deref(), &home) {
+                    match resolve_conflicts(&p, &store, editor.as_deref(), &home) {
                         Some(resolved) => p = resolved,
                         None => {
                             failed = true;
@@ -1502,26 +1530,8 @@ mod tests {
     /// checkout are named in its environment.)
     #[test]
     fn what_is_saved_right_before_the_change_is_neither_removed_nor_replaced() {
-        let name = "dotfiles::reconcile::tests::what_is_saved_right_before_the_change_is_neither_removed_nor_replaced";
-        let Some(dir) = std::env::var_os("WS_TEST_BEFORE_THE_CHANGE").map(PathBuf::from) else {
-            let dir = std::env::temp_dir().join(format!("ws-before-{}", std::process::id()));
-            std::fs::create_dir_all(dir.join("home")).unwrap();
-            let dir = dir.canonicalize().unwrap();
-            let ended = Command::new(std::env::current_exe().unwrap())
-                .args([name, "--exact", "--nocapture", "--test-threads=1"])
-                .env("WS_TEST_BEFORE_THE_CHANGE", &dir)
-                .env("WS_STATE_DIR", dir.join("state"))
-                .env("WS_REPO", dir.join("repo"))
-                .env("HOME", dir.join("home"))
-                .env("USERPROFILE", dir.join("home"))
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
-            println!("{}", String::from_utf8_lossy(&ended.stdout));
-            eprintln!("{}", String::from_utf8_lossy(&ended.stderr));
-            std::fs::remove_dir_all(&dir).unwrap();
-            let is_one = String::from_utf8_lossy(&ended.stdout).contains("1 passed");
-            assert!(ended.status.success() && is_one, "{}", ended.status);
+        let name = "what_is_saved_right_before_the_change_is_neither_removed_nor_replaced";
+        let Some(dir) = in_a_world_of_its_own(name) else {
             return;
         };
         let mut wrong = Vec::new();
@@ -1559,6 +1569,143 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Two reconciles at once, in each of which a person has resolved the same file by hand. The second one is
+    /// all done between the last look of the first and its rename, where nothing can look any more: then what
+    /// was made in one of them is lost, in no backup, and both say that it is done. So one waits for the other.
+    #[test]
+    fn of_two_at_once_neither_loses_what_the_other_wrote() {
+        let Some(dir) = in_a_world_of_its_own("of_two_at_once_neither_loses_what_the_other_wrote")
+        else {
+            return;
+        };
+        let live = dir.join("home").join("both");
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(&live, "before\n").unwrap();
+        let ended = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (says, world) = (ended.clone(), dir.clone());
+        fs::cut_short::at("to be changed", move || {
+            // (From here on the next rename is the one of the file itself.)
+            fs::cut_short::at("to be renamed", move || {
+                says.set(Some(written_by_hand(&world, "the second\n")));
+            });
+        });
+        let first = written_by_hand(&dir, "the first\n");
+        let there = std::fs::read_to_string(&live).unwrap();
+        println!(
+            "the first: {first}, the second: {:?}, there: {there:?}",
+            ended.get()
+        );
+        let second = ended.get().expect("nothing came in between");
+        assert!(
+            first && !second && there == "the first\n",
+            "one of the two is lost"
+        );
+        // And one after the other: the next one sees that the file has changed.
+        assert!(written_by_hand(&dir, "the third\n"));
+    }
+
+    /// What a person made of a conflict stays also where `ws` ends in a way that nobody foresaw, before it was
+    /// written.
+    #[test]
+    fn what_was_made_by_hand_outlives_a_panic() {
+        let Some(dir) = in_a_world_of_its_own("what_was_made_by_hand_outlives_a_panic") else {
+            return;
+        };
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(dir.join("home").join("both"), "before\n").unwrap();
+        for is_cut in [true, false] {
+            let work = Scratch::within(&dir, "resolve-").unwrap();
+            let file = work.0.join("both.merged");
+            std::fs::write(&file, "by hand\n").unwrap();
+            if is_cut {
+                fs::cut_short::at("to be changed", || panic!("as a terminal that is gone"));
+            }
+            let run = || written_with(&dir, "by hand\n", Some(work));
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+            // (Of a template it stays when it was written, too.)
+            assert_eq!(
+                (ended.ok(), file.exists()),
+                ((!is_cut).then_some(true), true)
+            );
+        }
+    }
+
+    fn written_by_hand(dir: &Path, text: &str) -> bool {
+        written_with(dir, text, None)
+    }
+
+    /// Whether `execute` says that it wrote `text`, which nobody else has, into the live file `both` of a
+    /// template (there it goes into no other file). `resolved`: where a person made it.
+    fn written_with(dir: &Path, text: &str, resolved: Option<Scratch>) -> bool {
+        let (home, repo) = (dir.join("home"), dir.join("repo"));
+        let (live, source) = (home.join("both"), repo.join("both.tera"));
+        let data = std::fs::read(&live).unwrap();
+        let item = Item {
+            entry: std::rc::Rc::new(model::Entry {
+                target: "~/both".into(),
+                path: live.clone(),
+                source: source.clone(),
+                mode: "template".into(),
+                state: "differs".into(),
+                config: None,
+                exclude: vec![],
+            }),
+            live: live.clone(),
+            source,
+            key: "both".into(),
+            seen: vec![(live.clone(), fs::fingerprint(&live, Some(&data)))],
+            live_data: Some(data),
+            intended: None,
+            intended_known: false,
+            base: None,
+            has_base: false,
+            exec_diff: false,
+            note: String::new(),
+        };
+        let root = dir.join("state").join("dotfiles");
+        let wait = std::time::Duration::from_millis(200);
+        let mut store = Store::open_waiting(&root, &home.to_string_lossy(), wait);
+        let mut p = plan(&item, "skip", &home);
+        p.action = "merge";
+        p.resolved = resolved.map(std::mem::ManuallyDrop::new);
+        p.writes.push(Write {
+            path: live,
+            data: Some(text.as_bytes().to_vec()),
+            repo_side: false,
+            mode: None,
+        });
+        execute(&mut p, &mut store, &home, true)
+    }
+
+    /// The directory of the test `name` where it runs in a process of its own; otherwise it is run in one, and
+    /// that is all. mise says there that it manages nothing.
+    fn in_a_world_of_its_own(name: &str) -> Option<PathBuf> {
+        if let Some(dir) = std::env::var_os("WS_TEST_WORLD").map(PathBuf::from) {
+            model::SAID.set(Some(serde_json::json!({"files": []})));
+            return Some(dir);
+        }
+        let dir = std::env::temp_dir().join(format!("ws-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let ended = Command::new(std::env::current_exe().unwrap())
+            .arg(format!("dotfiles::reconcile::tests::{name}"))
+            .args(["--exact", "--nocapture", "--test-threads=1"])
+            .env("WS_TEST_WORLD", &dir)
+            .env("WS_STATE_DIR", dir.join("state"))
+            .env("WS_REPO", dir.join("repo"))
+            .env("HOME", dir.join("home"))
+            .env("USERPROFILE", dir.join("home"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&ended.stdout));
+        eprintln!("{}", String::from_utf8_lossy(&ended.stderr));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let is_one = String::from_utf8_lossy(&ended.stdout).contains("1 passed");
+        assert!(ended.status.success() && is_one, "{}", ended.status);
+        None
     }
 
     /// Whether `execute` says that it did it, what is in the live file then, and whether that is a link.

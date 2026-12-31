@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_apply_whose_state_directory_mise_manages_by_now_stops
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -580,7 +580,7 @@
+             ));
+         }
+     };
+-    if let (None, Some(why)) = (&before.exposed, &fresh.exposed) {
++    if let (None, Some(why), true) = (&before.exposed, &fresh.exposed, false) {
+         return Err(format!("{why}."));
+     }
+     let (before, after) = (shown(before), shown(&fresh));

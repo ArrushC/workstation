@@ -56,7 +56,7 @@ use serde_json::Value;
 
 use super::backup::{BackupSet, LOCAL_EDIT};
 use super::diffs::{self, Paint};
-use super::model::{self, Item, Load};
+use super::model::{self, Item};
 use super::store::{self, Store};
 use crate::core::{fs, paths, process, term};
 
@@ -427,30 +427,17 @@ fn check(home: &Path) -> Result<Found, Problem> {
     // (First, as it can wait for another `ws`: what is saved after mise called a template applied counts as
     // deployed.)
     let store = Store::open_default();
-    let doc = model::status().map_err(Problem::CouldntRun)?;
-    let root = config_root(&doc);
-    if let Some(root) = root
+    let store = store.map_err(|error| Problem::CouldntRun(format!("{error:#}")))?;
+    let mut model = model::look(&store, home);
+    if let Some(root) = &model.root
         && !same_path(Path::new(root), home)
     {
-        return Err(Problem::WrongRoot(root.to_string()));
+        return Err(Problem::WrongRoot(root.clone()));
     }
-    let no_root = root.is_none()
-        && doc
-            .get("files")
-            .and_then(Value::as_array)
-            .is_some_and(|files| !files.is_empty());
-    let store = store.map_err(|error| Problem::CouldntRun(format!("{error:#}")))?;
-    let mut model = model::load(
-        &store,
-        Load {
-            status: Some(doc),
-            home,
-        },
-    );
+    let no_root = model.root.is_none() && !(model.entries.is_empty() && model.others.is_empty());
     if let Some(error) = model.errors.first() {
         return Err(Problem::CouldntRun(error.clone()));
     }
-    let exposed = super::reconcile::exposed(&store, &model);
     let checked = model.items.len();
     let seen = model.items.iter().flat_map(|it| it.seen.clone());
     let seen = seen.collect();
@@ -493,13 +480,14 @@ fn check(home: &Path) -> Result<Found, Problem> {
         seen,
         no_root,
         store_root: store.root().to_path_buf(),
-        exposed,
+        // (Asked last: to render takes a while, and the copies come next.)
+        exposed: super::reconcile::exposed(&store, &model),
         unseen,
     })
 }
 
 /// The config root mise resolved, from the first file's origin.
-fn config_root(doc: &Value) -> Option<&str> {
+pub(crate) fn config_root(doc: &Value) -> Option<&str> {
     doc.get("files")?
         .as_array()?
         .first()?
@@ -592,6 +580,9 @@ fn still_as_shown(
             ));
         }
     };
+    if let (None, Some(why)) = (&before.exposed, &fresh.exposed) {
+        return Err(format!("{why}."));
+    }
     let (before, after) = (shown(before), shown(&fresh));
     if before == after {
         return Ok(fresh); // back up the bytes just checked
