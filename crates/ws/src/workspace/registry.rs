@@ -317,7 +317,7 @@ fn look_once(file: &Path) -> Result<(Found, fs::Fingerprint), String> {
         }
         Ok(_) => {}
     }
-    Ok(match std::fs::read(file) {
+    Ok(match fs::at_last(|| std::fs::read(file)) {
         Ok(bytes) => {
             let seen = fs::fingerprint(file, Some(&bytes));
             match interpret(&bytes) {
@@ -515,7 +515,7 @@ pub fn write(
 }
 
 fn read_fingerprint(file: &Path) -> fs::Fingerprint {
-    match std::fs::read(file) {
+    match fs::at_last(|| std::fs::read(file)) {
         Ok(bytes) => fs::fingerprint(file, Some(&bytes)),
         Err(_) => fs::fingerprint(file, None),
     }

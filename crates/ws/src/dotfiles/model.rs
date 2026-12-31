@@ -827,7 +827,7 @@ fn excludes(
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    fs::read_bytes(path).with_context(|| format!("can't read {}", path.display()))
+    fs::at_last(|| fs::read_bytes(path)).with_context(|| format!("can't read {}", path.display()))
 }
 
 /// Refuse a live path that is there but is not what the repo has: a directory where the repo

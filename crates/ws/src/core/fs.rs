@@ -132,7 +132,7 @@ const COMPARED: u64 = 16 << 20;
 struct Temp {
     path: PathBuf,
     made: Identity,
-    file: std::fs::File,
+    file: Option<std::fs::File>,
 }
 
 impl Temp {
@@ -150,7 +150,7 @@ impl Temp {
     fn remove(&self) -> io::Result<()> {
         if self.is_there()? {
             #[cfg(windows)]
-            owned::windows::delete(&self.file)?;
+            owned::windows::delete(self.file.as_ref().ok_or(io::ErrorKind::NotFound)?)?;
             #[cfg(not(windows))]
             std::fs::remove_file(&self.path)?;
         }
@@ -301,9 +301,11 @@ pub(crate) fn replace(
     let is_long = path.symlink_metadata().map_or(0, |is| is.len());
     let most = COMPARED.max(is_long).max(data.len() as u64);
     let (was, before) = (owned::identity(path).ok(), seen(path, most));
-    let temp = write_temp(by, path, data, mode)?;
+    // (Before the last look: a disk of Windows takes a while to say it.)
+    let to = in_full(path)?;
+    let mut temp = write_temp(by, path, data, mode)?;
     let ended = if still() {
-        rename_over(&temp, path, was, still)
+        rename_over(&temp, &to, was, still)
     } else if (was_there || was.is_some()) && is_gone(path) {
         Err(io::Error::other("it was not replaced"))
     } else {
@@ -312,6 +314,9 @@ pub(crate) fn replace(
     };
     #[cfg(test)]
     cut_short::reached("has its name");
+    // (On a disk of Windows WSL 2 does not find what was renamed as long as anything holds it. Only then it is let
+    // go: held, its number is not given to another file, which would be taken for it.)
+    temp.file.take_if(|_| cfg!(unix) && is_gone(path));
     #[cfg(test)]
     cut_short::reached("to be looked at");
     let now = seen(path, most);
@@ -477,7 +482,7 @@ pub(crate) fn put_back(
     };
     let why = |error: io::Error| format!("{}: {error}", path.display());
     let temp = write_temp(beside(path), path, &data, Some(PRIVATE)).map_err(why)?;
-    let ended = rename_once(&temp, path, false);
+    let ended = in_full(path).and_then(|to| rename_once(&temp, &to, false));
     #[cfg(test)]
     cut_short::reached("installed");
     let now = seen_at_last(path, COMPARED);
@@ -533,7 +538,7 @@ pub fn seen_at_last(path: &Path, most: u64) -> io::Result<Seen> {
     at_last(|| seen(path, most))
 }
 
-fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
+fn write_temp(by: &Path, to: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -551,13 +556,13 @@ fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Res
     }
     // (A name that is taken all the same is an error, as every other one.)
     let end = format!("{}-{:016x}", std::process::id(), owned::random());
-    let tmp = by.join(temp_start(path) + &end);
-    let file = options.open(&tmp)?;
+    let path = by.join(temp_start(to) + &end);
+    let file = options.open(&path)?;
     let made = owned::identity_of_open(&file)?;
     let filled = fill(&file, data, mode);
     #[cfg(test)]
     let filled = cut_short::filled(by, &file, filled);
-    let path = tmp;
+    let file = Some(file);
     let temp = Temp { path, made, file };
     if let Err(error) = filled {
         discard(&temp);
@@ -629,7 +634,7 @@ fn rename_over(
 /// Windows it is renamed itself, and on Linux it is given a second name itself, whatever its first name
 /// leads to by then. Only to replace something on Linux a file has to be named: one that takes the name
 /// between the look and the rename, two calls after one another, is put in place. That is an error then:
-/// the system knows the name that the file which was made has, or had last.
+/// the system knows the name that the file which was made has, or had last. `to` is given `in_full`.
 fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
     #[cfg(test)]
     cut_short::reached("to be renamed");
@@ -637,10 +642,11 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
     if let Some(error) = refused_for_a_test(&temp.path, to) {
         return Err(error);
     }
+    let file = temp.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
     #[cfg(windows)]
-    return owned::windows::rename(&temp.file, &whole_path(to)?, over);
+    return owned::windows::rename(file, to, over);
     #[cfg(not(windows))]
-    let fd = std::os::fd::AsRawFd::as_raw_fd(&temp.file);
+    let fd = std::os::fd::AsRawFd::as_raw_fd(file);
     #[cfg(not(windows))]
     let itself = format!("/proc/self/fd/{fd}");
     #[cfg(not(windows))]
@@ -649,8 +655,7 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
             let why = "another file has the name of the one that was to replace it";
             return Err(io::Error::other(why));
         }
-        std::fs::rename(&temp.path, to)?;
-        let (last, to) = (std::fs::read_link(itself)?, whole_path(to)?);
+        let last = std::fs::rename(&temp.path, to).and_then(|()| std::fs::read_link(itself))?;
         if last != to && last != Path::new(&format!("{} (deleted)", to.display())) {
             return Err(io::Error::other(CHANGED));
         }
@@ -669,7 +674,7 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
 }
 
 /// `path` as the system calls it, which Windows takes whatever its length is.
-fn whole_path(path: &Path) -> io::Result<PathBuf> {
+fn in_full(path: &Path) -> io::Result<PathBuf> {
     #[cfg(test)]
     cut_short::reached("its place");
     let path = std::path::absolute(path)?;
@@ -1197,6 +1202,8 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         let dir = scratch("in-the-gap");
         let to = dir.join("index");
+        // (As the program does: the directory for temporary files can lie behind a link.)
+        let place = in_full(&to).unwrap();
         let (mut before, mut between) = (0, 0);
         for _ in 0..4000 {
             if between == 20 {
@@ -1214,7 +1221,7 @@ mod tests {
                 while !is_ready.load(Ordering::Acquire) {
                     std::hint::spin_loop();
                 }
-                rename_once(&temp, &to, true)
+                rename_once(&temp, &place, true)
             });
             match std::fs::read(&to).unwrap().as_slice() {
                 b"ours" => ended.unwrap(),
@@ -1404,6 +1411,14 @@ mod tests {
         let ended = atomic_write_by([&dir, &kept], &to, b"after", None, &before);
         assert_eq!(std::fs::read(&to).unwrap(), b"saved", "{ended:?}");
         assert!(ended.is_err());
+        // (And it is not worked out once more after that look.)
+        let is_again = std::rc::Rc::new(std::cell::Cell::new(false));
+        let again = is_again.clone();
+        cut_short::at("its place", || ());
+        cut_short::at("its place", move || again.set(true));
+        let before = seen(&to, u64::MAX).unwrap();
+        atomic_write_by([&dir, &kept], &to, b"after", None, &before).unwrap();
+        assert!(!is_again.get());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

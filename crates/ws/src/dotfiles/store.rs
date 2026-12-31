@@ -639,7 +639,8 @@ impl Store {
     }
 
     /// The same for two `ws reconcile` that change dotfiles: one after another. (Held while mise writes one,
-    /// and while the index is saved under its own lock. An apply does not take it.)
+    /// and while the index is saved under its own lock. An apply does not take it, nor does one that has
+    /// mise change some lines of a file.)
     pub fn lock_changes(&self) -> Result<StoreLock, String> {
         self.lock_file("reconcile.lock")
     }
