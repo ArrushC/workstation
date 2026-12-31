@@ -1,0 +1,50 @@
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -319,6 +319,11 @@
+     temp.file.take_if(|_| cfg!(unix) && is_gone(path));
+     #[cfg(test)]
+     cut_short::reached("to be looked at");
++    // (It can be another process that holds it, a `ws` that reads or a scanner: for a moment.)
++    let started = std::time::Instant::now();
++    while cfg!(unix) && ended.is_ok() && is_gone(path) && started.elapsed().as_secs() < 1 {
++        std::thread::sleep(A_MOMENT);
++    }
+     let now = seen(path, most);
+     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
+     let error = match ended {
+@@ -1285,6 +1290,35 @@
+         }
+         std::fs::remove_dir_all(&dir).unwrap();
+     }
++
++    /// It can be another process that holds it then: it is found a little later, and it is in place all the same. One
++    /// that does not come back is not.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn what_another_process_holds_for_a_moment_is_in_place() {
++        let dir = scratch("held-elsewhere");
++        let (to, away) = (dir.join("index"), dir.join("away"));
++        for comes_back in [true, false] {
++            std::fs::write(&to, b"before").unwrap();
++            let (hidden, aside) = (to.clone(), away.clone());
++            let hide = move || std::fs::rename(hidden, aside).unwrap();
++            cut_short::at("has its name", hide);
++            let (from, back) = (away.clone(), to.clone());
++            cut_short::at("to be looked at", move || {
++                std::thread::spawn(move || {
++                    std::thread::sleep(std::time::Duration::from_millis(300));
++                    if comes_back {
++                        std::fs::rename(from, back).unwrap();
++                    }
++                });
++            });
++            let ended = atomic_write(&to, b"ours", None);
++            assert_eq!(ended.is_ok(), comes_back, "{ended:?}");
++            let left = left_beside(&to).unwrap().len();
++            assert_eq!(left, usize::from(!comes_back), "{ended:?}");
++        }
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
+ 
+     fn what_is(path: &Path) -> Option<(bool, Option<Vec<u8>>)> {
+         let meta = path.symlink_metadata().ok()?;

@@ -7,7 +7,7 @@
 set -u
 W=$1 programs=$2 R=$3 version=$4 failed=0 n=0 seen=0
 mkdir -p "$R/bin" "$W/fake" "$W/temp" "$W/config" "$W/home/projects/omega-two/.git" "$W/elsewhere/omega/.git" "$W/home/.config/mise"
-for one in ws ws-before ws-0.3.0 holder; do cp "$programs/$one" "$R/bin/$one"; done
+for one in ws ws-before ws-0.3.0 ws-trial holder held; do cp "$programs/$one" "$R/bin/$one"; done
 cp "$programs/wsfake" "$R/bin/mise"
 chmod 755 "$R"/bin/*
 for one in 1 2 3; do mkdir -p "$W/elsewhere/beta-$one/.git"; done
@@ -86,10 +86,17 @@ for words in "open --cd -- omega" "resume --note a-note -- omega"; do
   printf '%s\n' "$said" | cut -c1-400 | sed 's/^/     | /'
 done
 
+echo "== who holds it, when it is not found"
+for disk in windows linux; do
+  at=$W/held
+  [ $disk = windows ] || at=$R/held
+  "$R/bin/held" "$at" | sed "s/^/     disk of $disk, /"
+done
+
 echo "== two at once, both of them ws: one records three other projects in turn, the other one looks for omega"
 length=20
 [ "$version" != 2 ] || length=90
-for program in ws-0.3.0 ws-before ws; do
+for program in ws-0.3.0 ws-before ws ws-trial; do
   fresh windows
   : >"$W/temp/writer"
   (
@@ -100,6 +107,7 @@ for program in ws-0.3.0 ws-before ws; do
         echo written >>"$W/temp/written-$program"
       else
         echo "     $program, the one that records was refused: $(cut -c1-700 "$W/temp/said")"
+        echo "       then there: $(ls -A "$state" | tr '\n' ' ')"
       fi
     done
   ) &
@@ -108,6 +116,7 @@ for program in ws-0.3.0 ws-before ws; do
     said=$(run "$program" "$state" open --cd -- omega) || {
       refused=$((refused + 1))
       echo "     $program, the one that looks was refused: $(printf '%s\n' "$said" | cut -c1-700)"
+      echo "       then there: $(ls -A "$state" | tr '\n' ' ')"
     }
     all=$((all + 1))
     case "$said" in *omega-two*) wrong=$((wrong + 1)) ;; esac

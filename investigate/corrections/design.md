@@ -227,3 +227,23 @@ it down. All else in the job was as expected.
 seconds in WSL 2, and lets 0.3.0 do the same. Written before it ran: the program refuses a few times of some hundreds and never takes
 the other project. What I suspect: a registry that is found, and then cannot be opened, because the system of Windows is just
 removing the one that was replaced ("Permission denied"). The second look under the lock is only taken where none is found.
+
+**What the fifteenth commit showed** (run 52976151776). My suspicion was wrong: nothing is refused while it is read. **A write is called
+a failure that was none.** In WSL 2, on the disk of Windows, in 90 seconds with two `ws` that write at once:
+
+| | Opened, of all that were tried | Called a failure | The other project |
+|---|---|---|---|
+| 0.3.0 | 944 of 944 | 0 | 0 |
+| The pull request before the last corrections | 880 of 882 | 2 | 0 |
+| The pull request now | 888 of 896 | 8 | 0 |
+
+Each of the ten says "could not be written: another program changed it while it was replaced: it is not there now, and what was to
+replace it is kept". In WSL 1, and in WSL 2 on its own disk, there was none. So 0.3.1 made this.
+
+**Sixteenth commit** (`wsl` only): the program is the same. Written before it ran:
+
+- `held.rs`: who has to hold the file so that it is not found? I expect: another process that had the *new* file open before the
+  rename. Whether it is so for the *old* one, or for one that opens the new file later, I do not know.
+- After each such failure the names in the state directory are written down. I expect the registry there, and one file more beside it.
+- `ws-trial`: the same program with `trial/wait-until-it-is-found.patch` (4 lines; in no pull request). Where the system said that the
+  rename was done, and nothing is found under the name, it looks again for at most a second. I expect no such failure.
