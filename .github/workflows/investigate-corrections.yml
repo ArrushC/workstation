@@ -21,7 +21,7 @@ env:
 jobs:
   # The tests of the findings, one after another, with what each of them saw.
   shown:
-    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -62,10 +62,18 @@ jobs:
             ;;
           esac
           echo "stage=$stage" | tee -a "$GITHUB_OUTPUT"
+      # (So that what the breakages are tried on is the program of the pull request: see the job `endpoint`.)
+      - name: The program is the one of the pull request
+        shell: bash
+        run: |
+          head -1 investigate/corrections/candidate
+          tail -n +2 investigate/corrections/candidate >"$RUNNER_TEMP/wanted"
+          git ls-tree HEAD .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml | tee "$RUNNER_TEMP/found"
+          cmp "$RUNNER_TEMP/wanted" "$RUNNER_TEMP/found"
 
   whole:
     needs: stage
-    if: ${{ needs.stage.outputs.stage == 'corrected' }}
+    if: ${{ needs.stage.outputs.stage == 'corrected' && !contains(github.event.head_commit.message, '[breakages only]') }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -108,7 +116,7 @@ jobs:
   # ws for Linux with a home on a disk of Windows, in a WSL distribution made for it: a state directory in what mise
   # manages, by way of links that Windows and Linux made there, and in other letters. Built here: no artifact.
   wsl:
-    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -158,7 +166,7 @@ jobs:
   # none to speak of: that it does what it says, stops where it has to, and cleans up only after itself.
   # And whether a file that OneDrive or the like keeps in step can still be written.
   endpoint:
-    if: ${{ !contains(github.event.head_commit.message, '[wsl only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

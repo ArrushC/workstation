@@ -156,3 +156,12 @@ But the job `breakages` ended red, because for two of them a second test was nam
 
 In the seventh commit's run these two had counted as noticed because that test failed without a breakage too. The two
 names are taken out. Nothing was run again for that: the program and the files that were rehearsed are the same.
+
+**Twelfth commit** (only `stage` and `breakages`): the owner asked for a run in which the corrected lists hold. Written
+before it ran:
+
+- The job ends green: each of the 36 breakages is noticed by every test that its patch names, 9 and 16 by the one test
+  that is left for each.
+- `stage` compares the program with the pull request's first (`candidate`), so this run is about the same program.
+- No other job runs. So nothing is rehearsed or kept a second time: the files that are proposed for the measurement
+  stay those of the eleventh commit's run.
