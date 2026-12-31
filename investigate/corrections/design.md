@@ -321,3 +321,23 @@ the system called done, where nothing has the name, it looks again every 10 ms a
 - `wsl`, `ws claude-settings` with made-up settings and a home on that disk (found by a reader too; not a part of 0.3.1's
   correction): that code keeps hold of the new file while it looks for it. I expect that on the disk of Windows in WSL 2 the settings are
   merged, and that `ws` says all the same that another program replaced them, in 0.3.0 as now. It only writes down what is said.
+
+**What `breakages` of the seventeenth commit showed:** all 78 pairs of a change and a test that has to notice it were noticed (66 changes), after
+each of those tests had passed without a change.
+
+**What the eighteenth commit showed** (run 53041772483, every job green):
+
+- `shown`: each of the tests passed. `whole`: 1,160 passed, none failed. `breakages`: 78 of 78 pairs. `endpoint`: 38 of 38 checks.
+- `wsl`: 252 checks, every one as expected.
+- **Two `ws` that write all the time, WSL 2, disk of Windows.** This time the program before shows its fault: 21 of 2,148 writes were called a
+  failure, and each of the 21 entries was in the registry, with a whole copy that nobody needed beside it. The program now: none of
+  4,220 (at the rate of before it would have been 41). No registry was wrong, and at the end each had 29 entries of 29. 0.3.0: 2 of 862,
+  one of them with the entry in the registry. On WSL's own disk and in WSL 1 nobody called anything a failure.
+- **The interruption while it waits: as expected, all of it.** On the disk of Windows in WSL 2 the program now, killed while it
+  waits, leaves nothing beside the registry's place; the next `ws` ends with 0, and the three entries of before are lost. The program
+  before had ended by itself and kept a copy, and nothing was lost. 0.3.0 loses the three without anybody being killed. The trial
+  with a copy before the wait: the next `ws` refuses and names the copy, and nothing is lost; with two `ws` at once it called none of
+  842 writes a failure and left no file. In all other places nothing was lost.
+- **`ws claude-settings`: not as I expected.** I had written that the settings would be merged and called replaced by another
+  program. The command refuses a home on a disk of Windows before it writes anything, in WSL 1 and 2, in 0.3.0 as now, because it doesn't
+  know the access rules of that disk. So the fault that the reader described can't happen there. (In WSL 1 it refuses its own disk too.)
