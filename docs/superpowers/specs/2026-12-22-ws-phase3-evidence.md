@@ -1673,3 +1673,250 @@ The warning that a kept index stops the clean-up of stored contents names that f
 - An empty mount point looks like a new host and is taken for one.
 - `ws` 0.1.19 and older take no lock on the registry: they are excluded by none of this.
 - The test of run records that failed once stays as it is (section above).
+
+## The correction 0.3.1 after the owner's review (2026-12-30)
+
+The owner read the finished branch (`88c542c9`), did not accept some of what the section above leaves open, and then approved the measured proposal for it: at most **750** lines, the features frozen, and `dotfiles/model.rs`, `apply.rs` and `session.rs` for these corrections. It is **750** of 750. Pull request #275 is still a draft. **Nothing is merged, released, pinned or on a host.** The decisions are in the plan, section 9.
+
+### What came first
+
+| | |
+|---|---|
+| Drafts in a scratch directory, six of them | Written **before** the tests were on the branch, as in the rounds before: they measured the size, and the readers read them |
+| `9f0f25f1`: the tests, with the program as it was | Red in CI (run 52850582045): on Linux just the 47 tests that were expected to fail, on Windows the 44 of them that run there. No line of the program is in it but the points at which a unit test can do something, which exist in a test build alone |
+| `0cdb112c`: the corrections, 748 lines | Red in CI (run 52931589699) by three tests that were wrong themselves, see "Three tests that were wrong" |
+| `6de0741a`, `3051022d`, `e6124ba6`: tests for the fault in WSL 2, for what a scanner holds, and for the order of the last look; those three put right | Red in CI as it was written down before. Linux (run 52939286245): just the test that plays WSL 2, with the words of the hosted run. Windows: just the three that show something there, one of them a save that was written over with status 0. (The Windows jobs of the first two commits were ended by the next push) |
+| `0efe0daf`: the last correction, **750** lines | Run 52942534661: Linux 1,311 passed, Windows 1,171, none failed |
+
+### What is corrected
+
+| | Before (`88c542c9`) | Now |
+|---|---|---|
+| **A recovery that is called one** | `put-back` said that it had worked although the file could not be read again at its place, or was gone | Success only after the same bytes were read there. Otherwise it says what is known; the candidate stays, and nothing at the place is touched |
+| **A dotfile that cannot be compared** | One that was saved after its backup and could not be read (or was a link, or over 16 MiB) was replaced, and no backup had it | It stays, and that is an error. Compared whole, however large, right before the change, on Windows before each further try as well |
+| **One that is to be removed** | Removed without another look | Compared as one that is replaced |
+| **An index that is there and cannot be read** | Stopped nothing where `WS_NO_BACKUP` or `WS_BACKED_UP` was set | Stops each change, whatever is set. Without a home as well |
+| **A template that mise calls applied** | What was read *after* mise's answer counted as deployed | See "Templates" |
+| **The place of the state directory** | Only `ws reconcile` asked, once, at its beginning | See "Where the copies lie" |
+| **Two `ws reconcile`** | Each could write over what the other had just written | One after the other |
+| **The last look before `ws apply` hands over** | Only what was at risk was looked at | Every managed file, live and source |
+| **A source on another file system** | Written beside itself, where mise deploys it | Refused; nothing is written |
+
+### Templates
+
+Only mise can tell what a template renders to. Where it says that one is applied, `ws` took the live file for that render. But mise looks first and `ws` reads afterwards. What a person saved in between became the trusted baseline, and the next apply wrote over it without a question or a copy.
+
+Shown with the real mise in a world of its own, with a stand-in in front of it that saves the file as soon as mise has looked (`race.sh`): with the program before, the edit is gone after the next apply and no backup has it, in 4 of 4 cases (with something on record and without; by the hook that records, and by a mere `ws reconcile --list`). With the correction it is kept in 4 of 4: `ws apply` stops and asks, and the hook makes a copy.
+
+**How:** where such a file is not what is on record, mise is asked once more and the file is read again. Only one that is the same before and after counts as deployed. One that changed is a possible edit: shown, asked about and copied. A template that mise cannot render is as before. No protected test had to change.
+
+**What cannot be found out:** an edit that an older `ws` recorded in this way is on record as deployed, and nothing tells it from one that is.
+
+### Where the copies lie
+
+The store has copies of private files. If it lies in a directory that mise manages, or in the checkout, mise can deploy or record them, and git can commit them.
+
+**The two writes that were left.** (1) `ws reconcile` had looked at its beginning and then waited for a person: the backup of what it replaces, and the baseline, went into a state directory that had become a managed one meanwhile. (2) `ws apply` and the hook before an apply never asked: their backups went there. Both write whole copies of live files, `~/.ssh/config` among them.
+
+**What that can lead to,** shown with the real mise: `mise dot apply` copies a source directory whole, hidden files too, so a copy there is deployed; `mise dot add <directory>` copies the live directory into the repository; in the checkout `git add` takes it.
+
+**Now** the place is asked for after each answer of a person, right before each copy, after whatever takes time (mise's render), and before the baseline is saved: the state directory itself, and where its `backups` and `blobs` lead. Links are followed, on both sides. Upper and lower case count as the same. Where it cannot be told, nothing private is written. `ws apply` says which files it can keep no copy of, and asks.
+
+| | Shown |
+|---|---|
+| Linux, the real mise | Nine ways in which a state directory can lie in a managed one (in the source, in the live directory, by links on either side, in the checkout): 0.3.0 leaves copies there in 6; the final program in none of the nine |
+| The same while mise answers | Something else moves the state directory there after mise's first, second or third answer. With 0.3.0 `ws` then writes a copy there, in 3 of 3 cases, and says that all is well. The final program writes none in any of 10, and stops |
+| Windows, a hosted runner | Another case, a junction, both kinds of symbolic links, on the way to the state directory and in the state directory: each command stops with the status that was expected and says why, and nothing new is on the disk (run 52942860462, the final program) |
+| WSL with a home on a disk of Windows, a hosted runner | WSL 1 and WSL 2: the same, by links that Windows and Linux made and in other letters, on the disk of Windows and on WSL's own; and where copies may be kept, all goes as ever (218 checks, run 52942860462, the final program) |
+
+**A state directory that is moved away with a backup in it.** After mise's third answer `ws apply` and `ws reconcile --apply` have just made their backup, in a directory that was an ordinary one then. Who moves that directory into a managed one takes the backup along, and mise deploys it. `ws` can't prevent that. It applies nothing, says where the directory leads now, and that what is in it has to be looked at. The demonstration had hidden this at first: it left out every path that ends in the name of the private file, and a backup has that name. So it counted 0 here, and for two of the three cases of 0.3.0 too. It counts whole paths now, and writes down what is in the directory at the moment when it is moved.
+
+**What is still written there without that look** (no contents of a dotfile in any of it): the store's directory, its two empty lock files, empty marks that a backup was mentioned, an index that a person puts back (names, times and digests), and the workspace registry with its lock, notes, and the records of runs. A directory that is mounted in a second place is not recognised, nor is a managed link that leads nowhere yet.
+
+### A fault that only WSL 2 shows
+
+The hosted run for the place of the copies found something else. In WSL 2, with a home on a disk of Windows, `ws` replaced a file and then said that another program had changed it: it kept what it held a second time, and ended with an error. **0.3.0 does the same without a fault, so 0.3.1 had made it.** Nothing was lost.
+
+There a file that has been renamed is not found under its new name as long as anything holds it, in this process or in another. (Measured: kernel 6.18, the disk of Windows by 9p; held open to write, to read, or only as a path. Once let go it is there at once. WSL 1 and WSL's own disk are not concerned.) 0.3.0 closes the file before the rename. 0.3.1 holds it until it was looked at, so that its number is not given to another file, which would be taken for it.
+
+**Now** the file is let go where nothing is found under the name, on Unix alone, and then looked for again. Everywhere else it is held as before. A first form of this let go of it after each rename. The two readers found what that gives up, so it was replaced before it was on the branch as a program; the test of the first form is in `6de0741a`, that of the second in `3051022d`. The hosted run with the second form: as expected in WSL 2 and WSL 1, for copies, the index, the registry, a source in the checkout and a recovery.
+
+**What is left (h13):** another process does not find the file either, from the rename until it is let go.
+
+### Two at once
+
+**Two `ws reconcile`.** Two ordinary processes could lose work without a word: one has mise deploy a template's live file; in the other a person has resolved a conflict in it by hand, and writes it. Both said that they were done, and what was made by hand was in no file any more. It took no other program. Now each holds `reconcile.lock` from its last look to its save. The second waits, looks again, and refuses with what was made by hand kept and named.
+
+**A `ws apply` beside a `ws reconcile`.** On Linux `ws apply` becomes mise, so it can hold no lock while mise writes. The same work was lost there too (a test shows it with the program before). An edit has a copy in the backup of one of them; what a person makes of a conflict has none, and for a template the live file is its only place. So that is kept in `dotfiles/kept` now even when it was written, and `ws` names the directory. The price is one small private directory for each such merge, which nobody but the person removes.
+
+**What cannot be avoided:** between the last look at a file and its rename there is a moment in which another program's save is written over. `ws` compares immediately before each change that it makes itself. While mise writes (`dot apply`, `dot edit`, `dot add`, `bootstrap`), `ws` controls nothing.
+
+### What the last two readers found
+
+Two more readers, fresh, one for replacement and recovery, one for templates, placement and the commands. They read and ran nothing. Both first: to be merged after small corrections. Both then read what was corrected, and found that **one correction had made something worse**; that was corrected, tests first, and read again. **Their last word, both: merge.**
+
+After the correction for WSL 2 the final diff was read once more, whole, by **two others who had seen none of it**. Neither found a new way to lose or to expose anything. Both asked for the same small change first (the number that is given anew, above). One then found that the second form worked out where a new file goes *between* the last look at a dotfile and its replacement, which is a few system calls more in which a save is written over: that is done before the last look now, tests first. Both read each form. **Their last word, both: merge.**
+
+| | What happens | Severity | |
+|---|---|---|---|
+| g1 | A link that a person made of the store's `backups` or `blobs` into the checkout or a managed directory was not seen | Low to medium, privacy | Corrected |
+| g2 | mise says that only the mode differs, about a file as it was after `ws` had read it: that edit became the baseline | Low | Corrected |
+| g3 | mise's second answer names another checkout, and only the first one had been looked at | Low | Corrected |
+| g4 | **Made by the correction of g3:** the first answer names another checkout and the second one fails or names none: the first was forgotten, and with `WS_NO_BACKUP=1` the wrong checkout was applied | Medium, unlikely | Corrected; the test shows it for each setting of the two variables |
+| g5 | With the state directory in the checkout, opening the store changed the modes of everything in the checkout's `dotfiles` | Low to medium | Corrected: only a store is closed to others |
+| g6 | `ws apply` looked at the place before it rendered, and a reconcile saved the baseline without another look | Low, privacy | Corrected |
+| g7 | A file that is saved while the hook makes its copies was in none | Low to medium | Corrected: it counts as one that could not be copied, and the apply stops |
+| g8 | Any error of the lock was called "another ws held it" | Low | Corrected: the error is named. **No test:** no file system here refuses a lock |
+| g9 | A source that mise calls missing and that is there again counted as no risk | Low | Corrected, by what was read |
+| g10 | A person's work on a conflict was removed when `ws` ended in a way that nobody foresaw (standard output on a full disk) | Low | Corrected: held from before the editor opens |
+| g11 | A `ws apply` beside a `ws reconcile`, above | Medium, small window | Corrected for what a person made of a conflict |
+| **Left** | | | |
+| h1 | **A change between the two lines that mark a block entry** is replaced by the next apply. `ws` says "no local edit would be overwritten", and keeps no copy. Shown with the real mise; 0.3.0 is the same | Medium | For the owner: 8 to 10 lines. README says it |
+| h2 | A file that is new in a directory entry during the last look is in no copy | Low, older | About 5 to 8 lines |
+| h3 | A home path that is not valid UTF-8: the store cannot be opened, and with `WS_NO_BACKUP=1` the root is not looked at. Before, `ws apply` always refused there | Very low, **new** | 4 to 5 lines |
+| h4 | The clean-up of old backups and contents follows a link of theirs that a person made to some other directory, and removes what lies there | Low, older | About 2 lines, in `backup.rs` too |
+| h5 | A link on mise's side that leads nowhere yet is taken for "not there"; the next look sees it. A bind mount is not seen | Low | 3 and about 6 lines |
+| h6 | The last copy in memory is dropped in some cases after the index or the registry vanished | Low, older | 1 to 5 lines |
+| h7 | The first try replaces also what came where nothing was, after the last look at it. On Linux as on Windows | Low, older | 1 to 2 lines, with the risk of refusing without need |
+| h8 | What one status answer of mise leaves out loses its record | Low, older | Deferred |
+| h9 | Where a file system never locks, `ws reconcile` waits 30 seconds and changes nothing (before, it wrote and did not record) | Low | On purpose |
+| h10 | Messages: "couldn't copy" is also said of a file that was only saved meanwhile; a merge that a program made can be called kept right before it is removed; an empty temporary file whose identity cannot be asked stays without a word; a leftover of the registry over 1 MiB is refused | Trivial | 0 to 2 lines each |
+| h11 | Two `ws` of which each has mise write another line or block of the same file (`ws reconcile`, a `line` or `block` entry): this does not take `reconcile.lock`, so what one records in the repo can be written over by the other. Each has its backup, and the live file keeps both | Low, older | 4 to 5 lines |
+| h12 | A state directory in a managed one that an **older** `ws` has already filled: where nothing is at risk `ws apply` goes on, and mise deploys what lies there, copies of private files too | Low, older; privacy | 3 to 4 lines |
+| h13 | **WSL 2 with a home on a disk of Windows:** while one `ws` replaces a file, another process finds none, for a moment. A `ws` that only reads the registry takes no lock. It can say that there is no project, and it can take a word that only the registry knows exactly for another project that begins alike (`omega` for `omega-two`): that one is opened, or gets the note | Low, **new**; two short calls long, and only with the state directory on such a disk | About 3 lines. Each start without a registry waits a moment then |
+| h14 | On Windows the file that a merge's editor saved is read once: where a scanner holds it just then, the merge stops. That is said, and what was made is kept | Very low | 0 to 1 line and a test |
+| h15 | A link to a directory above the file is pointed elsewhere while `ws` writes: the new file is in the directory that was looked at, another one of that name in the new directory counts as a later writer's, and `ws` says that it is done | Very low; nothing is lost. On Linux **new** | About 2 lines |
+| h16 | The hook's line on how it is used leaves out `put-back`; an empty `reconcile.lock` can be made in a state directory in which no copy may lie | Trivial | 1 line each |
+
+Findings 17, 23, 24, 26, 27 and 29, and e1, e3 to e6, c7 and c9 of the section above, are as they were decided there.
+
+### What it costs
+
+Every managed file is read once more right before mise is started, and mise is asked again where a template is not what is on record.
+
+Measured with the real mise on a made-up checkout of the size of the real one (48 entries, 240 files, 1.5 MB), and once more with 1,640 files (7.5 MB). Medians in milliseconds of 15 and 7 rounds, 0.3.0 and the final program by turns, on Linux, with the files in memory:
+
+| | 0.3.0 | Final | 0.3.0, 1,640 files | Final, 1,640 files |
+|---|---|---|---|---|
+| `ws apply`, nothing to ask about (without mise's own apply) | 49 | 49 | 150 | 158 |
+| The hook before an apply | 46 | 47 | 149 | 154 |
+| The hook after an apply | 50 | 46 | 179 | 149 |
+| `ws reconcile --list` | 55 | 50 | 181 | 161 |
+| `ws reconcile --record <file>` | 82 | **207** | 216 | **545** |
+| The hook after an apply, one template deployed anew | 64 | **102** | 199 | **284** |
+
+**The last comparison of every managed file** is what the first two rows have more: each live file and each source is opened twice instead of once (counted: 480 and 480 instead of 240 and 240). That costs up to 1 ms at the real size, and 5 to 8 ms with seven times as many files. **What can be seen is mise being asked again:** four times instead of once for `--record`, four instead of three for `--apply`, about 30 ms each at the real size and 63 at the larger. Not measured: a cold cache, and a home on a slow disk. On a hosted Windows runner `ws reconcile` took 96 ms instead of 73, and `ws open` 55 as before (56).
+
+### Three tests that were wrong
+
+Three tests failed in CI on `0cdb112c` for reasons of their own. No program line was changed for them.
+
+- Two unit tests of `model.rs` read the home from the environment. Another test of the same process takes it away for a moment, and a hosted Windows runner has none. They run in a process of their own now, as those of `reconcile.rs` do.
+- One case in the test of the spellings: a link of the kind for files that leads to a directory. Windows finds nothing behind it, so `ws` stops there with the status that was expected, but because the index cannot be read. The test had asked for the words of the other reason.
+
+They were this change's own tests. No protected test was touched for it.
+
+### What was run
+
+| | Result |
+|---|---|
+| The whole Linux suite, here | 1,226 passed; the same with all tests of a program in one process |
+| CI on the last line of the program | `0efe0daf`: Linux 1,311 passed, Windows 1,171, none failed; lint, the pinned program on AlmaLinux 8 and 9 and on Windows, and the notice on Python 3.6 are green too |
+| **Deliberate breakages** of the final program | **224 of 224 noticed** (and 4 changes that nothing has to notice). One was not at first: it asks a second time where a file goes, after the last look. The test only watched the first time, and was made stricter |
+| The same on Windows | **36 of 36 noticed, by every test that is named for each** (run 52949255648, commit `381ba3d9`). In the run before (52942860462) each was noticed too, but the job was red: for two of them a second test had been named that cannot notice them on Windows. Why, is in the branch's `design.md`; the two names were taken out |
+| **Which program each result is of** | All of the same one: git's number of `crates` is `22000ca7…` in `0efe0daf` (CI, and the local builds), in the investigation branch's commits `2ad6a758` (the hosted Windows and WSL runs, the rehearsal) and `381ba3d9` (the breakages on Windows), and in the commit of these documents |
+| The line gate | On scratch copies: 750 lines taken, 751 refused, one more line at 750 refused, and one line as typed that is three once it is formatted refused at 749 |
+| The release build | None of the names of the injected failures is in it; all of them are in a debug build |
+| 0.1.19, 0.2.0 and 0.3.0, alone and in turn with this build | Each writes the same files as this build, alone and by turns (0.1.19 makes no lock file), and six commands that only read say the same. With an interrupted state each of the three begins a registry of one entry without a word, and removes the three stored contents that only the kept index names. So a recovery comes before a rollback |
+| An update of a scratch host with an interrupted index | It stops at the hook before the dotfiles, with status 1, whether none, one or both of the variables are set. The edit in the live file and the state stay as they were; the message names the file and the command. After that command the index is what was kept, and the update goes through, with a backup of the edit |
+| Finding 28, ordinary `ws` at work beside a recovery | 80 rounds, 800 starts: in each round one of the two recoveries put the registry back and the other was refused because it was there; all 480 opens done; not once was another program said to have changed it |
+
+One test outside of this change failed once while my own builds kept the disk busy: `two_copy_activations_at_once_leave_a_pointer_the_record_names`. `pointer.rs` is not changed here; alone it passes. It is recorded, and not called unreliable for more than that.
+
+### The measurement on a PC with endpoint protection
+
+Prepared, and run on hosted Windows only. **Nothing ran on the owner's PC.** The owner had read the script and found that a timestamp could stand for a write that never happened. Corrected:
+
+- A project of its own for every `ws open`. The registry is read whole before and after each: exactly one new entry, as intended, and every other one as it was.
+- A program that writes nothing and ends with 0 is measured first, for each kind of write. Unless each is noticed, the script stops.
+- The median of an even number of values (1 to 100: 50.5; the 95th percentile 95), checked by the script itself before it measures.
+- What `ws reconcile` replaced has to be in the backup, byte for byte, with its manifest.
+- A result of its own for the candidate and for 0.3.0. Status 1: the candidate failed; 2: only the other one did; 3: the script could not trust itself.
+- "None of 100 failed" is worded as what it is: repeated writes on one machine depend on each other, so it bounds nothing for other machines.
+
+The rehearsal with the final program (built from `2ad6a758`, whose program is that of `0efe0daf` by git's numbers of all that a build is made of; run 52942860462, artifact `ws-031-endpoint-candidate`, with the sums in it: `ws.exe` `9b15ef49…`, `stand-in.exe` `313788f6…`, the script `f2b49de0…`): 38 of 38 checks. 100 writes of each kind, none wrong, for the candidate as for 0.3.0. Median in milliseconds, candidate and 0.3.0: `ws open` 55 and 56, `ws reconcile` 96 and 73, `ws baseline put-back` 26. It is a runner without endpoint protection to speak of, so this says that the script works, and nothing about a PC that has one.
+
+### The investigation branch
+
+`investigate/0.3.1-corrections` is public and never merged. Its workflow may only read the contents of the repository, uses no secret, pins each action by commit, and runs for pushes to that branch alone. It keeps one artifact: the three files that the rehearsal ran, with their sums. Its runs: 52721334671, 52721746997, 52724502708, 52726792518, 52730980323, 52731547546, 52932359652, 52934146436, 52937369310, 52942860462 and 52949255648. The two that have an artifact are 52932359652 (an earlier program, not proposed) and 52942860462. A search of what it adds found no name of a host, a person, a path of theirs or an account.
+
+### A command that should not have been there
+
+On 2026-12-29 one of the agent's shell lines began with `rm -rf /dev/null 2>/dev/null;`. It had no purpose. It ran as an ordinary user, and because of the way the line was written neither its status nor its message was kept, so neither is known. The device was looked at afterwards, read only: it is what it should be. Nothing was repaired and the command was not repeated.
+
+**On 2026-12-31 there was another one,** as purposeless: `sd '^' '' /dev/null`, left over in a line that tried these documents on a copy. `sd` writes a new file beside the old one and renames it over that. As an ordinary user it was refused at the first step ("Permission denied", for the new file in `/dev`). The device, looked at read only, is what it was, and nothing was left in `/dev`.
+
+### A demonstration that reached the live checkout
+
+On 2026-12-30 at 23:08Z one of the agent's demonstrations with the real mise ran `git pull` in the owner's live checkout. It was meant to run in a scratch world. The owner called it a significant breach of the boundary that had been set, and asked for prevention instead of detection.
+
+**How it came to it.** Each step was needed, and nothing stood in the way of any:
+
+1. The script that starts the demonstrations set a variable to its own directory, and then sourced another script that uses the same name for an older worktree. So every world of that run was made below the real home.
+2. A world had a scratch home, scratch directories for mise, and an environment that was written out. But mise reads more than its global config: it also reads each config in the directories above the working directory, and `~/.config/mise/config.toml` is such a place. Above these worlds was the real home. So the real config was read as that of a project, which goes before a global one, the world's.
+3. The demonstration begins with `mise trust -a`, which trusts what mise finds, in the world's own state. So it trusted the real one.
+4. `mise run update` took the nearer of two tasks of that name, the real one. That one works out its checkout from its own path, not from `HOME`.
+5. It ran `git pull --ff-only --prune` there. The environment kept the person's Git settings out, but the remote is named in the repository's own. There was a network.
+
+**What the invocation did,** and how that is known. It was replayed on 2026-12-31 with the same script, unchanged, in the box that is described below, against a decoy: a made-up home whose checkout was at the same commit, with a made-up remote at the newer one. The replay's log is the same but for the paths and the length of the commits' names, and its world has the same entries.
+
+| | |
+|---|---|
+| The checkout | `d6b599eb` to `066496c7` by a fast-forward. In the decoy nothing differs afterwards but the files of the two commits and nine entries in `.git` (index, `HEAD`'s and `main`'s logs, `main`, `ORIG_HEAD`, `FETCH_HEAD` and their directories) |
+| The pulled copy of the task | Ran on. It wrote `miserc.toml`, by `XDG_CONFIG_HOME`: the world's. It asked for this host's `sudo` setting, and without `awk` in the world's `PATH` got nothing, so the system steps were **not** left out |
+| `mise bootstrap --yes --force-dotfiles` | Looks at every managed file before its first phase. Two templates start `hostname`, which was not in the `PATH` either. So it stopped before any hook, package, file, dotfile, tool or service |
+
+**How far it could have gone,** by the same replay with more in the world, where `sudo`, `dnf`, `rpm`, `systemctl`, `curl` and others were stand-ins that write down how they are started:
+
+- With the two missing programs: up to the first hook, which looks for its script in the world's own checkout and does not find it.
+- With the repository's scripts there as well: `sudo dnf config-manager`, `sudo dnf install` of the whole list, `sudo mise …` for `/etc/wsl.conf`, the hooks around them, the dotfiles into the made-up home, their baseline, and the installation of 118 tools, which failed because it was offline. After that would have come the tool environments, `ws activate`, and the `final` tasks, the merge of `~/.claude/settings.json` and downloads among them, by `HOME` in the made-up home.
+
+What would have kept it from packages and services is the `PATH` that was written out for the world, without `sudo`, `dnf` and `systemctl`: that part of the isolation was meant, and held. That it stopped before the first hook was luck: two missing programs. And nothing at all stood between it and the checkout.
+
+**The other demonstrations of that run** read the real config too: they ran `mise dot apply` and `mise dot add`. Their homes got rendered copies of the owner's dotfiles, which are kept in private and are not evidence. Replayed against a decoy they change no entry of the checkout. None of their results counts; all of them were made again.
+
+**What did not happen, and how that was looked at:**
+
+| | |
+|---|---|
+| The two local changes, the untracked file | The same bytes, mode and times |
+| mise's store, state and cache; `~/.local/bin`; `ws`'s state and settings; the user's units; `/etc` | No inode there has a change time in the half hour around it. (That time cannot be set back. It would not show a file that was changed again later) |
+| Deployed dotfiles (56 entries, 656 paths), `~/.claude/settings.json` | None has a change time in that half hour either |
+| Packages, services, `sudo` | None of these programs was in the `PATH`; nothing in the package manager's log or in the journal |
+| Hooks, tools, the merge of the settings | mise names each phase and each hook that it starts. The log names none, nor does the replay's |
+| The active program | 0.2.0, by the same link |
+
+**What cannot be established afterwards:** which files were read (a read leaves no trace; the config with this host's own values was read, and is in the private copies); what exactly went over the network (`FETCH_HEAD` shows that the remote was asked and answered; nothing kept a record of connections, and no other one is known); and a change at a place that nobody looked at.
+
+**What it led to a day later.** The checkout now pinned 0.3.0. On 2026-12-31 a commit on the investigation branch ran the repository's hook, `mise run lint`, and mise installs what a config pins and the store lacks before it runs a task. So it downloaded `ws` 0.3.0 into the owner's store: the genuine release, by its sum. The store's `latest` leads to it. It was never made the active one. The agent had told the owner that morning that only the checkout's head differed. **That was wrong:** it had read the last lines of the comparison only. It is left where it is until the owner decides.
+
+**Put right on 2026-12-31,** with the owner's approval for this one command: a private, verified copy of the local changes; every precondition checked; tried in an independent clone; then `git reset --keep` once, which ended with 0. The commit, the files, both local changes with their contents and state, the untracked file, the branch and its upstream, the pin (0.2.0) and the active program are as they were.
+
+### The box that the demonstrations run in now
+
+A comparison of the live checkout after each step finds damage; it does not prevent any. So each demonstration runs in namespaces of its own (bubblewrap), and the kernel refuses what a script gets wrong. It is not a security boundary against a program that attacks the kernel, and is not called one.
+
+- **Not there at all:** the real home, the live checkout, `/mnt`, `/run`, `/var`, and any network but a loopback of its own.
+- **Read-only:** the system's programs, the demonstrations, the real mise, the released programs (each by its sum), and the repository, which is a clone that shares nothing with the live one: no alternates, no worktree, no file with a second name, no remote.
+- **Writable:** the one world, and a file system in memory.
+- **Git and mise:** no settings of the account or the system; a ceiling for mise; every pull has a made-up local remote. Before each changing command the real mise is asked which configs, tasks and dotfiles it finds from there, and each has to lie in the world.
+- **Interpreters:** the system's Pythons are covered by a tripwire, by whole path too. The approved one is started by its own.
+- The first program in the box looks at the mounts, the rights, the network and the open files as they are, and starts nothing unless all of it is so. Outside of the box none of the demonstrations starts.
+
+**Shown to hold,** with harmless attempts against a decoy home and checkout: 37 of 37. By the host's paths the decoy is not there. Mounted read-only, each of these is refused: a new, changed, renamed or removed file, another mode or time, a link, a write through a link, `git fetch`, `pull`, `reset`, `config`, `gc` and `push`, mounting it again, `sudo`, the network, a listener on the host's own loopback (it saw no connection, and saw one from outside of the box), the account's systemd, and `python3` by name and path. **The incident's own script, with its world below the decoy's home as then,** finds the decoy's config, starts its update task, and ends at `cannot open '.git/FETCH_HEAD': Read-only file system`. Of the decoy's 2,491 entries none had changed: mode, owner, inode, size, both times, content. With the decoy writable the same script pulls, so the refusal is the box's doing.
+
+A stray config above a world: with the ceiling mise does not read it; without, the check stops before the command.
+
+**Commits** have a box too: the live checkout's files, its `HEAD`, index, `main`, hooks and Git settings, the home and mise's store are read-only, there is no network, and mise is told not to install by itself. The whole of the lint passes in it.
+
+**The lessons:** a scratch `HOME` and scratch directories for mise are no isolation where the world itself lies below the real home. And a hook that runs a tool manager can install.

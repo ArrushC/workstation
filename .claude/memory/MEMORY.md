@@ -43,6 +43,7 @@
 - [Conditional authorisation: premises changed means stop](feedback-conditional-authorisation-premises.md) — re-ask when a condition can no longer be met as written; never continue on my own reading of its purpose
 - [Destructive mistakes](feedback-destructive-mistakes.md) — stop, preserve, report before correcting; scope fixture searches
 - [Searches stay in named local directories](feedback-scoped-searches.md) — never from `/`, a whole home or across mounts; a search from `/` set off a corporate NFS automount (2026-12-23)
+- [Demonstrations with the real mise run in a sandbox](feedback-worlds-outside-home.md) — without the live checkout, the real home and a network; a world below the real home had mise pull in the live checkout (2026-12-30)
 - [Script generation is inside the isolation boundary](feedback-script-generation-isolation.md) — quoted heredocs, file tools, no interpolation into executable content, checked program identities (2026-12-16 incident)
 - [Count before applying](feedback-count-before-applying.md) — under a line limit: scratch copy, format, count, then apply; never write a part whole and count afterwards (two checkpoints were passed that way).
 - [The approved interpreter only](feedback-approved-interpreter-only.md) — absolute path, enforced by the runner with tripwires; one start by name voids the run (three slips in stage 3.1a).

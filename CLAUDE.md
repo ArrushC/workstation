@@ -92,6 +92,17 @@
   Never `/`, a whole home directory, `/mnt`, a network share, or a link into an unknown place.
   `--exclude` and `--one-file-system` are no substitute. A place that is not known, or access
   outside these bounds: stop and report. This holds for every delegated agent and reviewer.
+- **A demonstration with the real mise runs in a sandbox** (the owner's rule, 2026-12-31, after one whose scratch
+  world lay below the real home read the live config and ran `tasks/update`, so `git pull`, in the live checkout;
+  phase 3 evidence, "A demonstration that reached the live checkout"). A scratch `HOME` and scratch mise directories
+  are no isolation: mise reads every config above the working directory, and a task finds its checkout by its own path.
+  - Prevention, not detection: the real home, the live checkout and the network are absent (bubblewrap), everything
+    mounted is read-only but the one world, the repository is an independent clone (a linked worktree shares the live
+    `.git`), and remotes are made-up local ones. Show with a decoy that an escape is refused before it changes anything.
+  - Before each changing command, ask the real mise which configs, tasks and dotfiles it finds from there
+    (`config ls`, `tasks ls`, `dot status`, all `--json`): each has to lie in the world.
+  - A commit runs the hook with the live config, and `mise run` installs what a config pins and the store lacks: set
+    `MISE_TASK_RUN_AUTO_INSTALL=false` for it.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.
@@ -137,8 +148,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   be backed up, the pinned binary missing, not installable, not startable or killed, and on
   Windows `pwsh` not starting (`|| exit /b 3`). `WS_NO_BACKUP=1` is the way past for one run;
   `WS_BACKED_UP=1` skips it: wsa and reconcile set it after backing up themselves (and stopping
-  if they can't). Neither is a way past an interrupted baseline index or a state directory that can't
-  be looked at (0.3.1, `store::refuses`, asked before both).
+  if they can't). Neither is a way past a baseline index that is interrupted or there and unreadable, or
+  a state directory that can't be looked at (0.3.1, `store::refuses`, asked before both).
 - The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
   snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
   baseline.ps1` are copies of `crates/ws/src/hooks/` (`check_ws_hooks`), and the two
@@ -674,14 +685,34 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   between is reported, not prevented). A retry (Windows, 1 s) only over nothing or over the same file.
 - Reconcile writes a source by way of the checkout's root and a deployed file beside itself, and keeps what
   could not be put in place in `<state>/dotfiles/kept` (0700): never leave a copy in a directory that mise
-  copies whole. A file saved while it was written stays (`fs::atomic_write_by`). A person's work on a
-  conflict lies in `kept/resolve-*` until it is written; every way out of a merge keeps or names it.
+  copies whole; where the root is on another file system the write fails, never a fallback beside the file. A
+  file saved while it was written stays (`fs::atomic_write_by`, `remove_seen`): compared whole, however large,
+  right before the change, and "can't be compared" is never "unchanged". A person's work on a
+  conflict lies in `kept/resolve-*` until it is written (a template's stays after that, too): from before the
+  editor is opened only `reconcile::settle` removes it, so a panic doesn't either.
 - A project named by a word is looked up only with a registry that could be read (`registry::opened`):
   without its entries an exact name can match another project in part.
 - While the baseline index is interrupted nothing changes a managed dotfile, its source, the index or
   a blob: `store::refuses` has to be asked first *and* right before each change (a session can be older
   than the interruption). A new command, key, option or palette action that writes one asks it too. Blob cleanup
   also stops while any candidate index lies beside a good one: another choice may need the blobs.
+- No copy of a dotfile goes into a state directory that lies in the checkout or a managed directory (0.3.1,
+  `reconcile::exposed`: links followed, those of its `backups` and `blobs` too, case ignored, what can't be told
+  counts as inside): asked again right before each copy and each save of the baseline, after whatever takes time
+  (`reconcile::placed`, the apply's `check`). A new command that writes one asks it.
+  Not asked by `put-back`, `.seen` and the locks (no contents in them), the registry, notes and run records.
+- mise calling a template applied says nothing of the bytes that are read after it. What records or judges a
+  deployed file takes `model::look`, not `load`: it asks mise again where such a file isn't what is on record. The
+  checkout is checked in the answer that is judged (`Model::root`); one that names none keeps the earlier one's.
+- WSL 2 finds no renamed file on a disk of Windows as long as anything holds it (measured on hosted WSL, kernel 6.18):
+  `fs::replace` holds the new file while it is looked at, so that its number isn't given to another, and lets go of it
+  on Unix where nothing has the name. No test on Linux or in WSL 1 shows it; the unit test plays it. Whatever takes
+  time (`in_full`) comes before `still()`: only a look at the new file and the rename lie between.
+- An action of reconcile holds `reconcile.lock` (`Store::lock_changes`) from its check to its save, mise's own
+  apply included, and takes `baseline.lock` only inside it. `ws apply`, `ws edit`, the hooks and `apply_edit` (a
+  `line` or `block` entry) don't take it (on
+  Linux `ws apply` becomes mise, so nothing of ws is left to hold it). That is why what a person made of a
+  *template's* conflict stays in `kept` even once it is written: the live file is its only other place.
 - `WS_DEBUG_REPLACE=<refused|gone|killed|late>:<name or path end>` makes one replacement fail, in debug
   builds only, like every `WS_DEBUG_*`: a release build holds none of these names.
 - A reconcile Plan carries the fingerprints (`core::fs::fingerprint`: sha256 + st_mode, or missing) of

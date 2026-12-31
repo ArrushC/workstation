@@ -1,6 +1,6 @@
 # A failed replacement must not lose the last complete copy: scope and acceptance criteria (provisionally `ws` 0.3.1)
 
-**Status: finished on the branch `ws/0.3.1-registry-correction`, as a draft pull request (#275), for the owner's final review. Not merged, not released, not pinned, on no host.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, and the answers in section 6; and added the requirements that are marked *(owner)*. On 2026-12-29 the owner approved the implementation up to an open pull request, and decided what section 7 says. **Section 7 goes before sections 1 to 6 where they differ, and section 8 before section 7.** What was built, run and found: `../specs/2026-12-22-ws-phase3-evidence.md`, "The correction 0.3.1" and "The correction 0.3.1, finished".
+**Status: finished on the branch `ws/0.3.1-registry-correction`, as a draft pull request (#275), for the owner's final review. Not merged, not released, not pinned, on no host.** On 2026-12-28 the owner approved its place (a corrective release of its own after 0.3.0, before stage 3.1b is activated), the baseline index as a part of it, and the answers in section 6; and added the requirements that are marked *(owner)*. On 2026-12-29 the owner approved the implementation up to an open pull request, and decided what section 7 says. **Where they differ, a later one of the sections 7, 8 and 9 goes before what is above it.** What was built, run and found: `../specs/2026-12-22-ws-phase3-evidence.md`, "The correction 0.3.1", "The correction 0.3.1, finished" and "The correction 0.3.1 after the owner's review".
 
 **Why.** `../specs/2026-12-27-ws-registry-gap.md`: if a replacement fails for good after the old name is gone, `ws` deletes the last complete copy, and the next `ws open` begins a registry with one entry and reports success. It is in 0.2.0 and unchanged in 0.3.0. Whether Windows ever leaves that state is not known, and this correction does not claim to explain the gap of 2026-12-24.
 
@@ -175,3 +175,22 @@ The first review of the branch found places where section 7 was not kept. The ow
 | **Left as they are, and documented** | Findings 17, 23, 24, 26, 27 and 29 of the first review |
 
 Two answers differ from what the program did before 0.3.1. `ws reconcile` changes nothing where the state directory lies inside a directory that mise copies whole. And a dotfile that is saved while it is written stays, which is an error of the write.
+
+## 9. What the owner decided on 2026-12-30 and 31
+
+The owner read the finished branch, and then the measured proposal for what was found in it.
+
+| | Decision |
+|---|---|
+| **Size** | At most **750** lines, absolutely (600 before). It is 750. The features are frozen: what was left of the 750 was for faults in these corrections alone |
+| **Files** | Also `dotfiles/model.rs`; more in `dotfiles/apply.rs` and `dotfiles/session.rs`. Not `dotfiles/backup.rs` and `core/process.rs` |
+| **A recovery that is called one** | Only after the bytes were read again at their place. Otherwise it says what is known, the candidate stays, and nothing at the place is removed or written over |
+| **"Cannot be compared"** | Is not "unchanged". A dotfile that cannot be compared right before it is replaced or removed stays |
+| **An index that is there and cannot be read** | Stops what would change something, whatever is set. Section 8 had left that open |
+| **A template that is saved while mise is asked** | Not deferred. It is never recorded as deployed, with a baseline or without one |
+| **Where private copies are kept** | Not in what mise manages, nor in the checkout; asked again after a person's answer and before each copy. Where it cannot be told: refused. A refusal because of an excluded part of an entry is accepted, and documented |
+| **Two reconciles at once** | One after the other, if it can be shown that an edit is lost otherwise. It could. An apply can't wait for them, so there what a person made of a template's conflict is kept as well |
+| **Accepted, and documented** | On Linux a process of the same account that writes on purpose to the file of a recovery (finding 28); hard links and `/proc` for a recovery; what Windows shows as a reparse point; another file system; what mise does once it runs |
+| **Left for a later decision on compatibility** | `ws resume --json` ends with 0 for a registry that is there and cannot be used. A frozen record holds that |
+| **Demonstrations with the real mise** (2026-12-31) | Only where the live checkout and the real config cannot be reached or written to, after one had reached both. All were made again so |
+| **Before a release** | The writes are measured on a Windows PC with endpoint protection. The script is prepared and tried on a hosted runner; running it there needs an approval of its own |
