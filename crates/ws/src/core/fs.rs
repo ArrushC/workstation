@@ -132,7 +132,7 @@ const COMPARED: u64 = 16 << 20;
 struct Temp {
     path: PathBuf,
     made: Identity,
-    file: std::fs::File,
+    file: Option<std::fs::File>,
 }
 
 impl Temp {
@@ -150,7 +150,7 @@ impl Temp {
     fn remove(&self) -> io::Result<()> {
         if self.is_there()? {
             #[cfg(windows)]
-            owned::windows::delete(&self.file)?;
+            owned::windows::delete(self.file.as_ref().ok_or(io::ErrorKind::NotFound)?)?;
             #[cfg(not(windows))]
             std::fs::remove_file(&self.path)?;
         }
@@ -301,7 +301,7 @@ pub(crate) fn replace(
     let is_long = path.symlink_metadata().map_or(0, |is| is.len());
     let most = COMPARED.max(is_long).max(data.len() as u64);
     let (was, before) = (owned::identity(path).ok(), seen(path, most));
-    let temp = write_temp(by, path, data, mode)?;
+    let mut temp = write_temp(by, path, data, mode)?;
     let ended = if still() {
         rename_over(&temp, path, was, still)
     } else if (was_there || was.is_some()) && is_gone(path) {
@@ -310,6 +310,10 @@ pub(crate) fn replace(
         discard(&temp);
         return Ok(false);
     };
+    // (On a disk of Windows WSL 2 does not find what was renamed as long as it is held.)
+    temp.file.take_if(|_| cfg!(unix) && ended.is_ok());
+    #[cfg(test)]
+    cut_short::reached("has its name");
     let now = seen(path, most);
     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
     let error = match ended {
@@ -529,7 +533,7 @@ pub fn seen_at_last(path: &Path, most: u64) -> io::Result<Seen> {
     at_last(|| seen(path, most))
 }
 
-fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
+fn write_temp(by: &Path, to: &Path, data: &[u8], mode: Option<u32>) -> io::Result<Temp> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -547,13 +551,13 @@ fn write_temp(by: &Path, path: &Path, data: &[u8], mode: Option<u32>) -> io::Res
     }
     // (A name that is taken all the same is an error, as every other one.)
     let end = format!("{}-{:016x}", std::process::id(), owned::random());
-    let tmp = by.join(temp_start(path) + &end);
-    let file = options.open(&tmp)?;
+    let path = by.join(temp_start(to) + &end);
+    let file = options.open(&path)?;
     let made = owned::identity_of_open(&file)?;
     let filled = fill(&file, data, mode);
     #[cfg(test)]
     let filled = cut_short::filled(by, &file, filled);
-    let path = tmp;
+    let file = Some(file);
     let temp = Temp { path, made, file };
     if let Err(error) = filled {
         discard(&temp);
@@ -633,10 +637,11 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
     if let Some(error) = refused_for_a_test(&temp.path, to) {
         return Err(error);
     }
+    let file = temp.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
     #[cfg(windows)]
-    return owned::windows::rename(&temp.file, &whole_path(to)?, over);
+    return owned::windows::rename(file, &whole_path(to)?, over);
     #[cfg(not(windows))]
-    let fd = std::os::fd::AsRawFd::as_raw_fd(&temp.file);
+    let fd = std::os::fd::AsRawFd::as_raw_fd(file);
     #[cfg(not(windows))]
     let itself = format!("/proc/self/fd/{fd}");
     #[cfg(not(windows))]
@@ -1225,6 +1230,33 @@ mod tests {
             between > 0,
             "never between the look and the rename: {before} before it"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The new file is held until it has its name, so that no other is taken for it; and it is let go before it is
+    /// looked at there: on a disk of Windows WSL 2 does not find what was renamed as long as anything holds it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_has_its_name_is_let_go_before_it_is_looked_at() {
+        use std::{cell::RefCell, rc::Rc};
+        let dir = scratch("let-go");
+        let to = dir.join("index");
+        for is_there in [false, true] {
+            assert_eq!(to.exists(), is_there);
+            let held = Rc::new(RefCell::new(Vec::new()));
+            for point in ["to be renamed", "has its name"] {
+                let (dir, held) = (dir.clone(), Rc::clone(&held));
+                cut_short::at(point, move || {
+                    let all = std::fs::read_dir("/proc/self/fd").unwrap();
+                    let all = all.filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok());
+                    let here = all.filter(|to| to.starts_with(&dir)).count();
+                    held.borrow_mut().push((point, here));
+                });
+            }
+            atomic_write(&to, b"ours", None).unwrap();
+            let expected = [("to be renamed", 1), ("has its name", 0)];
+            assert_eq!(*held.borrow(), expected, "there before: {is_there}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

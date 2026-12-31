@@ -99,3 +99,20 @@ place of the state directory, and of two reconciles at once. Written before it r
   fault of 0.3.1, and has to be corrected.
 - `ws` with `held-as-a-path.patch` does them too. If the suspicion is right it writes the files.
 - `inside.sh` fails in WSL 2 as before, so the job is red.
+
+**What the eighth commit showed.** The suspicion was half right, and the patch did not help. In WSL 2 (kernel 6.18), on a
+disk of Windows, a file that was renamed is not found under its new name as long as anything in the process holds it:
+open to be written, open to be read, or only as a path. The directory lists it, and once it is let go it is there for
+every process. `ws` 0.3.0 closes the file before the rename, and wrote everything. So this is a fault of 0.3.1: the
+file was replaced each time, and `ws` said that another program had changed it, kept a second copy, and ended with an
+error. Nothing was lost. WSL 1 and the disk of Linux are not concerned. The patch is withdrawn.
+
+**Ninth commit** (only `wsl`): the program with the correction, which is not in the pull request yet: the new file is held
+until it has its name, and let go before it is looked at. Written before it ran:
+
+- `inside.sh` ends with "all as expected" in both versions of WSL. It now also opens two projects, which replaces the
+  registry of the workspaces, and looks for temporary files that were left.
+- `probe.sh`: `ws` does the two commands as 0.3.0 does them. The probe itself shows the same as before: it is the system
+  that is shown there.
+- A recovery (`put-back`) makes a hard link on the disk of Windows and looks at it while the first name is still held.
+  Whether WSL 2 finds that one is not known beforehand; if not, `ws` has to say so, and what it copied from has to stay.

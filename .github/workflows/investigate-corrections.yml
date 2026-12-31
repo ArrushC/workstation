@@ -134,7 +134,7 @@ jobs:
           cp "crates/target/$target/release/ws" "crates/target/$target/release/wsfake" "$RUNNER_TEMP/linux/"
           ls -l "$RUNNER_TEMP/linux"
       # (The sum is the one of mise.lock.)
-      - name: The probe, ws 0.3.0 as it was released, and ws with the patch that is tried
+      - name: The probe, and ws 0.3.0 as it was released
         shell: bash
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
@@ -149,12 +149,6 @@ jobs:
           tar -xzf "$name"
           find . -type f
           cp "$(find . -type f -name ws)" "$RUNNER_TEMP/linux/ws-0.3.0"
-          cd "$GITHUB_WORKSPACE"
-          git apply investigate/corrections/wsl/held-as-a-path.patch
-          cargo build --release --locked -p ws --bin ws --target "$target"
-          git apply -R investigate/corrections/wsl/held-as-a-path.patch
-          git diff --exit-code
-          cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-held-as-a-path"
           ls -l "$RUNNER_TEMP/linux"
       - name: In a WSL distribution of its own
         shell: pwsh

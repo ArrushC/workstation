@@ -1,11 +1,11 @@
 #!/bin/sh
 # probe.sh <a directory on the disk of Windows> <the programs>: in a WSL distribution of its own on a hosted runner. How a
-# file gets its name there, for each way of holding it meanwhile; and what three builds of ws do in a home on that disk.
+# file gets its name there, for each way of holding it meanwhile; and what ws 0.3.0 and this ws do in a home on that disk.
 # It says what it sees and ends with 0: what is expected of ws stands in inside.sh.
 set -u
 W=$1 programs=$2
 mkdir -p /root/bin /root/probe "$W/files"
-for one in probe wsfake ws-0.3.0 ws ws-held-as-a-path; do cp "$programs/$one" "/root/bin/$one"; done
+for one in probe wsfake ws-0.3.0 ws; do cp "$programs/$one" "/root/bin/$one"; done
 cp "$programs/wsfake" /root/bin/mise
 chmod 755 /root/bin/*
 uname -r
@@ -20,7 +20,7 @@ echo "== and once nothing is remembered"
 sync
 echo 3 >/proc/sys/vm/drop_caches
 for dir in "$W"/files/*; do echo "$(basename "$dir"): $(ls -A "$dir" | tr '\n' ' ')$(cat "$dir/a" 2>&1)"; done
-for program in ws-0.3.0 ws ws-held-as-a-path; do
+for program in ws-0.3.0 ws; do
   for disk in windows linux; do
     H=$W/$program-$disk/home
     state=$W/$program-$disk/state

@@ -1455,7 +1455,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn parsed(args: &[&str]) -> Result<Args, String> {
@@ -1682,6 +1682,14 @@ mod tests {
     /// The directory of the test `name` where it runs in a process of its own; otherwise it is run in one, and
     /// that is all. mise says there that it manages nothing.
     fn in_a_world_of_its_own(name: &str) -> Option<PathBuf> {
+        in_a_process_of_its_own("reconcile", name)
+    }
+
+    /// The same for a test of another of these modules.
+    pub(in crate::dotfiles) fn in_a_process_of_its_own(
+        module: &str,
+        name: &str,
+    ) -> Option<PathBuf> {
         if let Some(dir) = std::env::var_os("WS_TEST_WORLD").map(PathBuf::from) {
             model::SAID.set(Some(serde_json::json!({"files": []})));
             return Some(dir);
@@ -1690,7 +1698,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let dir = dir.canonicalize().unwrap();
         let ended = Command::new(std::env::current_exe().unwrap())
-            .arg(format!("dotfiles::reconcile::tests::{name}"))
+            .arg(format!("dotfiles::{module}::tests::{name}"))
             .args(["--exact", "--nocapture", "--test-threads=1"])
             .env("WS_TEST_WORLD", &dir)
             .env("WS_STATE_DIR", dir.join("state"))

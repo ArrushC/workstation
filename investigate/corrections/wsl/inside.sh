@@ -90,6 +90,15 @@ for state in "$W/elsewhere/ws" /root/state/ws; do
   result "$([ $code = 0 ] && [ "$copies" = live ] && echo 0 || echo 1)" "where copies may be kept: a copy is made: $code"
   said="$said $(run "$state" reconcile --record '~/d/a' --yes)"
   result "$([ "$(cat "$source/a")" = live ] && [ -s "$state/dotfiles/baseline.json" ] && echo 0 || echo 1)" "and a dotfile recorded"
+  # (The registry of the workspaces is a file of the same kind, and there are two entries in turn: a first write, and one
+  # that replaces it.)
+  for project in one two; do
+    mkdir -p "$W/projects/$project/.git"
+    said="$said $(run "$state" open --cd -- "$W/projects/$project")"
+  done
+  result "$(grep -q '/projects/one"' "$state/workspaces.json" && grep -q '/projects/two"' "$state/workspaces.json" && echo 0 || echo 1)" "and two projects are in the registry"
+  left=$(find "$W" "$state" -name '*.ws-tmp-*' | wc -l)
+  result "$([ "$left" = 0 ] && echo 0 || echo 1)" "and no temporary file is left"
   # (To put one back takes a hard link: on a disk of Windows that is asked of its driver.)
   sum=$(sha256sum "$state/dotfiles/baseline.json" | cut -d' ' -f1)
   mv "$state/dotfiles/baseline.json" "$state/dotfiles/.baseline.json.ws-tmp-1"
@@ -100,6 +109,10 @@ for state in "$W/elsewhere/ws" /root/state/ws; do
   echo "put back: $code, at its place: $([ "$is" = "$sum" ] && echo yes || echo no), kept: $([ "$left" = "$sum" ] && echo yes || echo no): $back" | cut -c1-500
   result "$([ "$left" = "$sum" ] && { [ $code = 0 ] && [ "$is" = "$sum" ] || [ $code != 0 ]; } && echo 0 || echo 1)" "one is put back, or it is said that it was not, and what there was is kept"
   [ $failed = 0 ] || printf '%s\n' "$said" | cut -c1-600
+  mv "$state/dotfiles/.baseline.json.ws-tmp-1" /root/bin/candidate
 done
-if [ $failed != 0 ]; then echo "$failed FAILED"; exit 1; fi
+if [ $failed != 0 ]; then
+  echo "$failed FAILED"
+  exit 1
+fi
 echo "all as expected"

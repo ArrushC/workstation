@@ -1142,6 +1142,7 @@ mod tests {
             assert_eq!(no_hunk(said), Err(why.to_string()), "{said:?}");
         }
     }
+    use super::super::reconcile::tests::in_a_process_of_its_own;
     use serde_json::json;
 
     /// A scratch home with a checkout, a state directory and helpers to describe entries.
@@ -1227,6 +1228,12 @@ mod tests {
     /// goes after that is a change, for whoever looks again.
     #[test]
     fn a_source_that_comes_back_meanwhile_is_a_change() {
+        // (A backup asks where the home is, and another unit test changes that for the whole process.)
+        if in_a_process_of_its_own("model", "a_source_that_comes_back_meanwhile_is_a_change")
+            .is_none()
+        {
+            return;
+        }
         for is_there in [false, true] {
             let s = Scratch::new(&format!("comes-back-{is_there}"));
             let source = s.repo().join("dotfiles").join("a");
@@ -1255,6 +1262,15 @@ mod tests {
     /// that was as it is in the repo, or that one's source. No copy has it, so it counts as one that failed.
     #[test]
     fn what_is_saved_while_the_copies_are_made_is_not_backed_up() {
+        // (A backup asks where the home is, and another unit test changes that for the whole process.)
+        if in_a_process_of_its_own(
+            "model",
+            "what_is_saved_while_the_copies_are_made_is_not_backed_up",
+        )
+        .is_none()
+        {
+            return;
+        }
         for saved in [
             None,
             Some("home/.a"),
