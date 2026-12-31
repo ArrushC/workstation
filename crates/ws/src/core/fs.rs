@@ -670,6 +670,8 @@ fn rename_once(temp: &Temp, to: &Path, over: bool) -> io::Result<()> {
 
 /// `path` as the system calls it, which Windows takes whatever its length is.
 fn whole_path(path: &Path) -> io::Result<PathBuf> {
+    #[cfg(test)]
+    cut_short::reached("its place");
     let path = std::path::absolute(path)?;
     // (Some drivers of virtual disks cannot say it: then as it is.)
     let dir = resolved(beside(&path)).unwrap_or(beside(&path).to_path_buf());
@@ -823,7 +825,8 @@ pub(crate) mod cut_short {
 
     /// Do `what` once, when `point` is reached next: "installed" (one was put back, and is not
     /// looked at yet), "unread" (a file could not be read to compare it), "refused" (Windows
-    /// refused a rename, which is tried again), "to be renamed", "has its name" (or was not renamed),
+    /// refused a rename, which is tried again), "its place" (where a new file goes is worked out),
+    /// "to be renamed", "has its name" (or was not renamed),
     /// "to be looked at" (right after that), "to be changed" (a reconcile has looked at everything,
     /// and writes next).
     pub(crate) fn at(point: &'static str, what: impl FnOnce() + 'static) {
@@ -1385,6 +1388,22 @@ mod tests {
             assert!(ended.is_err(), "{is_another}");
             write(b"before").unwrap();
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Where a new file goes is worked out before the last look at what is there, as that can take a while: what is
+    /// saved meanwhile stays.
+    #[test]
+    fn what_is_saved_while_its_place_is_worked_out_stays() {
+        let dir = scratch("worked-out");
+        let (kept, to) = (dir.join("kept"), dir.join("dotfile"));
+        std::fs::write(&to, b"before").unwrap();
+        let before = seen(&to, u64::MAX).unwrap();
+        let at = to.clone();
+        cut_short::at("its place", move || std::fs::write(&at, b"saved").unwrap());
+        let ended = atomic_write_by([&dir, &kept], &to, b"after", None, &before);
+        assert_eq!(std::fs::read(&to).unwrap(), b"saved", "{ended:?}");
+        assert!(ended.is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

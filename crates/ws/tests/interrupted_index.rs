@@ -2431,19 +2431,22 @@ fn an_index_that_is_held_for_a_moment_is_waited_for() {
     assert!(is_read && !ended.out.contains(": 0 file"), "{ended:?}");
 }
 
-/// So is a dotfile that mise manages: a reconcile reads all of them, before its change and after it.
+/// So is a dotfile that mise manages: a reconcile reads all of them, right after mise has named them.
 #[cfg(windows)]
 #[test]
 fn a_dotfile_that_is_held_for_a_moment_is_waited_for() {
     let place = edited("held-dotfile");
     let held = close_to_readers(&place.world.home().join(".both"));
-    let ended = std::thread::scope(|scope| {
-        scope.spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
-            drop(held);
-        });
-        place.ws(&["reconcile", "--record", "~/.rc", "--yes"], &[])
-    });
+    let asked = place.world.root.join("fake/mise.calls");
+    let _ = std::fs::remove_file(&asked);
+    let args = ["reconcile", "--record", "~/.rc", "--yes"];
+    let mut running = left::start(place.command(&args, &[]), "");
+    while !asked.exists() && matches!(running.child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    drop(held);
+    let ended = running.finish();
     assert!(ended.ok(), "{ended:?}");
     let recorded = std::fs::read(place.world.checkout().join("dotfiles/rc")).unwrap();
     assert_eq!(recorded, b"one\nlocal\n", "{ended:?}");
