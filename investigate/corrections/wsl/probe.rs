@@ -38,7 +38,12 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 fn main() {
-    let dir = std::env::args_os().nth(1).expect("the directory");
+    let mut words = std::env::args_os().skip(1);
+    let dir = words.next().expect("the directory");
+    // (Another process, which is asked whether it finds a file.)
+    if dir == "look" {
+        return println!("{}", there(Path::new(&words.next().expect("the file"))));
+    }
     let dir = Path::new(&dir);
     for way in WAYS {
         for was_there in [false, true] {
@@ -80,6 +85,9 @@ fn main() {
                     println!("  its name by the system is the new one: {is_its_own} ({link:?})");
                 }
                 println!("  while it is held: old name {}, new name {}, {}, all: {:?}", there(&from), there(&to), read(&to), names(&at));
+                let mut other = std::process::Command::new("/proc/self/exe");
+                let other = other.arg("look").arg(&to).output().unwrap();
+                println!("  another process meanwhile: {}", String::from_utf8_lossy(&other.stdout).trim_end());
                 drop(held);
                 println!("  after that:       old name {}, new name {}, {}, all: {:?}", there(&from), there(&to), read(&to), names(&at));
             }

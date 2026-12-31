@@ -107,8 +107,12 @@ every process. `ws` 0.3.0 closes the file before the rename, and wrote everythin
 file was replaced each time, and `ws` said that another program had changed it, kept a second copy, and ended with an
 error. Nothing was lost. WSL 1 and the disk of Linux are not concerned. The patch is withdrawn.
 
-**Ninth commit** (only `wsl`): the program with the correction, which is not in the pull request yet: the new file is held
-until it has its name, and let go before it is looked at. Written before it ran:
+**Ninth commit** (only `wsl`): the program with a first form of the correction: the new file is let go as soon as it has its
+name. It was not run by itself: two independent reviews of it said that on an ordinary disk of Linux its number could
+then be given to another file, which would be taken for it, and that a program which only looks could find nothing.
+
+**Tenth commit** (only `wsl`): the form that is meant to stay, which is not in the pull request yet. The new file is held
+while it is looked at, as before; only if nothing is found it is let go, and looked for again. Written before it ran:
 
 - `inside.sh` ends with "all as expected" in both versions of WSL. It now also opens two projects, which replaces the
   registry of the workspaces, and looks for temporary files that were left.
@@ -116,3 +120,6 @@ until it has its name, and let go before it is looked at. Written before it ran:
   that is shown there.
 - A recovery (`put-back`) makes a hard link on the disk of Windows and looks at it while the first name is still held.
   Whether WSL 2 finds that one is not known beforehand; if not, `ws` has to say so, and what it copied from has to stay.
+- The probe also has another process look while the file is held. If that finds nothing either, a second `ws` can miss
+  the registry on such a disk for as long as the first one takes from the rename to letting go. The two reviews expect
+  that. It is reported then, with what it can lead to.
