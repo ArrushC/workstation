@@ -169,7 +169,7 @@ jobs:
           rustc --edition 2024 -O --target "$target" -C linker=rust-lld -o "$RUNNER_TEMP/linux/holder" investigate/corrections/wsl/holder.rs
           git fetch --no-tags --depth 1 origin "$BEFORE"
           mkdir -p "$RUNNER_TEMP/before"
-          git archive "$BEFORE" .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml | tar -x -C "$RUNNER_TEMP/before"
+          git archive "$BEFORE" .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml | (cd "$RUNNER_TEMP/before" && tar -xf -)
           cd "$RUNNER_TEMP/before"
           WS_BUILD_COMMIT="${BEFORE::12}" cargo build --release --locked -p ws --bin ws --target "$target"
           cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-before"
