@@ -826,6 +826,8 @@ pub(crate) mod cut_short {
         static AT: RefCell<Vec<Then>> = const { RefCell::new(Vec::new()) };
         /// How many files have been read (`read_ordinary`).
         pub(crate) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// How many times it was waited for a file to be found under its new name (`replace`).
+        pub(crate) static WAITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     /// Do `what` once, when `point` is reached next: "installed" (one was put back, and is not
@@ -1283,6 +1285,170 @@ mod tests {
                 assert_eq!(held.get(), Some(usize::from(!is_out_of_the_way)), "{case}");
             }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The next file that gets the name `to` is not found there, though its rename was done: it is out of the way
+    /// (at "away"). `then` is given both paths `after` so many milliseconds, by something that is not this thread.
+    #[cfg(unix)]
+    fn hide(to: &Path, after: u64, then: impl FnOnce(&Path, &Path) + Send + 'static) {
+        let (to, away) = (to.to_path_buf(), to.with_file_name("away"));
+        cut_short::WAITED.set(0);
+        cut_short::at("has its name", move || {
+            std::fs::rename(&to, &away).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(after));
+                then(&away, &to);
+            });
+        });
+    }
+
+    /// Something else can hold the file, another process or the system itself: it is found a little later then (a
+    /// hosted run in WSL 2 showed it, on a disk of Windows). It is in place, and it is that very file: nothing is
+    /// written twice, and nothing is left beside it.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_found_a_little_later_is_in_place() {
+        let dir = scratch("later");
+        let to = dir.join("index");
+        for was_there in [false, true] {
+            let _ = std::fs::remove_file(&to);
+            if was_there {
+                std::fs::write(&to, b"before").unwrap();
+            }
+            let (say, said) = std::sync::mpsc::channel();
+            hide(&to, 300, move |away, to| {
+                say.send(owned::identity(away).unwrap()).unwrap();
+                std::fs::rename(away, to).unwrap();
+            });
+            let ended = atomic_write_if(&to, b"ours", None, &mut || true);
+            assert!(ended.unwrap(), "there before: {was_there}");
+            assert_eq!(std::fs::read(&to).unwrap(), b"ours");
+            assert_eq!(owned::identity(&to).unwrap(), said.recv().unwrap());
+            assert_eq!(left_beside(&to).unwrap(), Vec::<PathBuf>::new());
+            // (Never without a pause: one of 10 ms is no more than a hundred times in a second.)
+            assert!((1..=100).contains(&cut_short::WAITED.get()));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// It is not found again: that is no success, it is said after a second, and what was to be there is whole beside
+    /// it. (Were it waited for without an end, it would come back after five, and be called a success.)
+    #[cfg(unix)]
+    #[test]
+    fn what_is_not_found_again_is_a_failure_and_is_kept() {
+        let dir = scratch("never");
+        let to = dir.join("index");
+        for was_there in [false, true] {
+            let _ = std::fs::remove_file(&to);
+            if was_there {
+                std::fs::write(&to, b"before").unwrap();
+            }
+            hide(&to, 5000, |away, to| {
+                let _ = std::fs::rename(away, to);
+            });
+            let started = std::time::Instant::now();
+            let ended = atomic_write(&to, b"ours", None);
+            let took = started.elapsed().as_millis();
+            let said = ended.unwrap_err().to_string();
+            assert!(is_gone(&to), "{said}");
+            let left = left_beside(&to).unwrap();
+            assert_eq!(left.len(), 1, "{said}");
+            assert_eq!(std::fs::read(&left[0]).unwrap(), b"ours");
+            let kept = format!("kept: {}", left[0].display());
+            for words in [CHANGED, "it is not there now", &kept] {
+                assert!(said.contains(words), "{said}");
+            }
+            assert!((1000..4000).contains(&took), "{took} ms: {said}");
+            assert!((1..=100).contains(&cut_short::WAITED.get()));
+            std::fs::remove_file(&left[0]).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Something else gets the name while it is waited for. What that is counts as ever: another file, or what cannot
+    /// be read, came later, and stays as it is; but that very file with other bytes in it is no success.
+    #[cfg(unix)]
+    #[test]
+    fn what_comes_while_it_is_waited_for_counts_as_ever() {
+        let dir = scratch("meanwhile");
+        let to = dir.join("index");
+        for case in ["another file", "no file", "other bytes"] {
+            std::fs::write(&to, b"before").unwrap();
+            hide(&to, 300, move |away, to| match case {
+                "another file" => {
+                    std::fs::write(to.with_file_name("theirs"), b"theirs").unwrap();
+                    std::fs::rename(to.with_file_name("theirs"), to).unwrap();
+                }
+                "no file" => std::fs::create_dir(to).unwrap(),
+                _ => {
+                    std::fs::write(away, b"theirs").unwrap();
+                    std::fs::rename(away, to).unwrap();
+                }
+            });
+            let ended = atomic_write_if(&to, b"ours", None, &mut || true);
+            let left = left_beside(&to).unwrap();
+            let all = left.iter().map(|path| std::fs::read(path).unwrap());
+            let all: Vec<_> = all.collect();
+            if case == "other bytes" {
+                let said = ended.unwrap_err().to_string();
+                let words = "what is there now is not what was there before";
+                assert!(said.contains(CHANGED) && said.contains(words), "{said}");
+                assert_eq!(all, [b"ours"]);
+            } else {
+                assert!(ended.unwrap(), "{case}");
+                assert_eq!(all, Vec::<Vec<u8>>::new(), "{case}");
+            }
+            if case == "no file" {
+                assert!(to.is_dir());
+                std::fs::remove_dir(&to).unwrap();
+            } else {
+                assert_eq!(std::fs::read(&to).unwrap(), b"theirs", "{case}");
+            }
+            assert!((1..=100).contains(&cut_short::WAITED.get()), "{case}");
+            for path in left {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nothing is waited for where the file is found, or where it was not renamed: neither for a first one nor for
+    /// the next, nor where the rename fails or is not begun, and nothing is there.
+    #[test]
+    fn nothing_is_waited_for_that_is_there_or_was_not_renamed() {
+        let dir = scratch("no-wait");
+        let to = dir.join("index");
+        cut_short::WAITED.set(0);
+        for data in [b"one", b"two"] {
+            atomic_write(&to, data, None).unwrap();
+            assert_eq!(std::fs::read(&to).unwrap(), data);
+        }
+        assert_eq!(cut_short::WAITED.get(), 0);
+        // (Both files go right before the rename: it fails, and neither is there.)
+        #[cfg(unix)]
+        {
+            let (at, there) = (dir.clone(), to.clone());
+            cut_short::at("to be renamed", move || {
+                for left in left_beside(&there).unwrap() {
+                    std::fs::remove_file(left).unwrap();
+                }
+                std::fs::rename(&there, at.join("aside")).unwrap();
+            });
+            let said = atomic_write(&to, b"three", None).unwrap_err().to_string();
+            assert!(said.contains("it is not there now"), "{said}");
+            assert_eq!(cut_short::WAITED.get(), 0);
+        }
+        // (It has gone when it is looked at for the last time: it is not renamed at all.)
+        std::fs::write(&to, b"two").unwrap();
+        let ended = atomic_write_if(&to, b"three", None, &mut || {
+            std::fs::remove_file(&to).unwrap();
+            false
+        });
+        assert!(is_gone(&to));
+        let said = ended.unwrap_err().to_string();
+        assert!(said.contains("it was not replaced"), "{said}");
+        assert_eq!(cut_short::WAITED.get(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
