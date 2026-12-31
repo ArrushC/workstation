@@ -217,3 +217,13 @@ Written before it ran:
 - `wsl`: as before.
 - `endpoint`: as before. The files of this run are the ones that are proposed for the measurement, not those of 52942860462
   or 52971288946.
+
+**What the fourteenth commit showed for `wsl`** (run 52974309722): not as before. In WSL 2, on the disk of Windows, with two `ws` at
+once for 20 seconds, the corrected program took the right project 101 times of 103, never the other one, and **refused twice**. The
+program before the correction refused once of 101, as in the run before. Nothing says what they refused with: `window.sh` did not write
+it down. All else in the job was as expected.
+
+**Fifteenth commit** (`wsl` only): the program is the same. `window.sh` writes down what is said at each refusal, looks for 90
+seconds in WSL 2, and lets 0.3.0 do the same. Written before it ran: the program refuses a few times of some hundreds and never takes
+the other project. What I suspect: a registry that is found, and then cannot be opened, because the system of Windows is just
+removing the one that was replaced ("Permission denied"). The second look under the lock is only taken where none is found.

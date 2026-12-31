@@ -7,7 +7,7 @@
 set -u
 W=$1 programs=$2 R=$3 version=$4 failed=0 n=0 seen=0
 mkdir -p "$R/bin" "$W/fake" "$W/temp" "$W/config" "$W/home/projects/omega-two/.git" "$W/elsewhere/omega/.git" "$W/home/.config/mise"
-for one in ws ws-before holder; do cp "$programs/$one" "$R/bin/$one"; done
+for one in ws ws-before ws-0.3.0 holder; do cp "$programs/$one" "$R/bin/$one"; done
 cp "$programs/wsfake" "$R/bin/mise"
 chmod 755 "$R"/bin/*
 for one in 1 2 3; do mkdir -p "$W/elsewhere/beta-$one/.git"; done
@@ -87,26 +87,34 @@ for words in "open --cd -- omega" "resume --note a-note -- omega"; do
 done
 
 echo "== two at once, both of them ws: one records three other projects in turn, the other one looks for omega"
-for program in ws-before ws; do
+length=20
+[ "$version" != 2 ] || length=90
+for program in ws-0.3.0 ws-before ws; do
   fresh windows
   : >"$W/temp/writer"
   (
     i=0
     while [ -e "$W/temp/writer" ]; do
       i=$((i % 3 + 1))
-      run "$program" "$state" open --cd -- "$W/elsewhere/beta-$i" >"$W/temp/said" || cut -c1-300 "$W/temp/said"
-      echo written >>"$W/temp/written-$program"
+      if run "$program" "$state" open --cd -- "$W/elsewhere/beta-$i" >"$W/temp/said"; then
+        echo written >>"$W/temp/written-$program"
+      else
+        echo "     $program, the one that records was refused: $(cut -c1-700 "$W/temp/said")"
+      fi
     done
   ) &
-  all=0 wrong=0 refused=0 until=$(($(now) + 2000))
+  all=0 wrong=0 refused=0 until=$(($(now) + length * 100))
   while [ "$(now)" -lt "$until" ]; do
-    said=$(run "$program" "$state" open --cd -- omega) || refused=$((refused + 1))
+    said=$(run "$program" "$state" open --cd -- omega) || {
+      refused=$((refused + 1))
+      echo "     $program, the one that looks was refused: $(printf '%s\n' "$said" | cut -c1-700)"
+    }
     all=$((all + 1))
     case "$said" in *omega-two*) wrong=$((wrong + 1)) ;; esac
   done
   mv "$W/temp/writer" "$W/temp/writer-$program"
   wait
-  line="$program: $all times looked for, $wrong times the other project, $refused times refused, beside $(wc -l <"$W/temp/written-$program") writes"
+  line="$program: $all times looked for in $length seconds, $wrong times the other project, $refused times refused, beside $(wc -l <"$W/temp/written-$program") writes"
   if [ $program = ws ]; then
     result "$([ $wrong = 0 ] && [ $refused = 0 ] && ! grep -q omega-two "$state/workspaces.json" && grep -q /omega\" "$state/workspaces.json" && echo 0 || echo 1)" "$line"
   else echo "     $line"; fi
