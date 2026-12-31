@@ -37,7 +37,7 @@ const ODD: &str = if cfg!(windows) {
 } else {
     "st ate 'q' \u{2019}s \"d\" $(x) & [a]* ; `b` \\n !! #"
 };
-/// How long a reader may wait for a writer that is replacing the registry just now.
+/// Longer than what waits for nothing takes, and shorter than the lock is waited for.
 const A_READERS_WAIT: Duration = Duration::from_millis(1500);
 /// The two ways in which the old name is lost.
 const LOST: [&str; 2] = ["gone", "killed"];
@@ -353,10 +353,8 @@ fn e6_lists_say_that_they_are_incomplete() {
                     let ended = place.ws(args, &[]);
                     assert_eq!(ended.code, Some(*code), "{ended:?}");
                     assert!(ended.err.contains("incomplete"), "{ended:?}");
-                    assert!(
-                        ended.took >= A_READERS_WAIT,
-                        "it did not look again: {ended:?}"
-                    );
+                    // (The lock is free: no writer is at it, and none is waited for.)
+                    assert!(ended.took < A_READERS_WAIT, "{ended:?}");
                     says_interrupted(&ended, &place.registry());
                     for kept in left_for(&place.state, REGISTRY) {
                         says_interrupted(&ended, &kept);
@@ -1277,25 +1275,29 @@ fn a_word_that_only_the_registry_knows_is_not_taken_for_another() {
         let place = place(&format!("another-{}", args[0]));
         place.world.project("elsewhere/omega");
         place.world.project("home/projects/omega-two");
+        place.world.stand_in("zoxide");
         let omega = place.world.root.join("elsewhere").join("omega");
         let ended = place.ws(&["open", "--cd", "--", omega.to_str().unwrap()], &[]);
         assert!(ended.ok(), "{ended:?}");
         let before = std::fs::read(place.registry()).unwrap();
         let left = place.state.join(format!(".{REGISTRY}.ws-tmp-77"));
         std::fs::rename(place.registry(), &left).unwrap();
-        // (zoxide is asked once the registry was looked at: a program that looks again then finds it. One
-        // that refuses at once does not ask.)
-        let asked = place.world.root.join("fake/zoxide.calls");
-        std::fs::remove_file(&asked).unwrap();
+        // (zoxide is asked once the registry was looked at, and answers once it is back: a program that looks
+        // again then finds it. One that refuses at once does not ask.)
+        place.world.write("fake/zoxide.hold", "20");
+        let asked = place.world.root.join("work").join("zoxide.ready");
         let mut running = place.start(args, &[]);
         while !asked.exists() && matches!(running.child.try_wait(), Ok(None)) {
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(2));
         }
-        std::thread::sleep(Duration::from_millis(300));
         std::fs::rename(&left, place.registry()).unwrap();
+        place.world.write("work/stop", "");
         let ended = running.finish();
         assert!(!ended.ok(), "{args:?}: {ended:?}");
-        assert!(ended.err.contains("is incomplete"), "{args:?}: {ended:?}");
+        assert!(
+            ended.err.contains("nothing was opened"),
+            "{args:?}: {ended:?}"
+        );
         assert_eq!(std::fs::read(place.registry()).unwrap(), before, "{args:?}");
         assert!(!place.state.join("notes").exists(), "{args:?}: {ended:?}");
     }
@@ -1453,7 +1455,7 @@ fn a_word_is_not_taken_for_another_while_a_linked_registry_is_away() {
         std::os::unix::fs::symlink(place.world.root.join("away.json"), place.registry()).unwrap();
         let ended = place.ws(args, &[]);
         assert!(!ended.ok(), "{args:?}: {ended:?}");
-        assert!(ended.err.contains("is incomplete"), "{args:?}: {ended:?}");
+        assert!(ended.err.contains("cannot be read"), "{args:?}: {ended:?}");
         assert!(!ended.out.contains("omega-two"), "{args:?}: {ended:?}");
     }
     // A list says it, and goes on.
@@ -1808,4 +1810,245 @@ fn a_registry_that_is_held_for_a_moment_is_waited_for() {
     let ended = running.finish();
     assert!(ended.ok(), "{ended:?}");
     assert_eq!(place.entries(&place.registry()), ["alpha", "beta"]);
+}
+
+/// Whether the process has the file open (Linux; elsewhere nobody says).
+fn has_open(id: u32, file: &Path) -> bool {
+    let open = std::fs::read_dir(format!("/proc/{id}/fd"));
+    open.is_ok_and(|all| {
+        all.flatten()
+            .any(|one| std::fs::read_link(one.path()).is_ok_and(|to| to == file))
+    })
+}
+
+/// A `ws` replaces the registry, and until it is done no other process finds one: on a disk of Windows WSL 2 does not
+/// find what was renamed as long as anything holds it, and there is nothing beside it that says so. This is that
+/// writer: it has the lock, and the registry is not there until `running` has gone as far as it can without it.
+fn is_replaced_beside(place: &Place, running: &mut left::Running, away: &Path, is_back: bool) {
+    let asked = place.world.root.join("fake/zoxide.calls");
+    let lock = place.state.join("workspaces.lock");
+    let started = std::time::Instant::now();
+    let is_at_it = |id| asked.exists() || has_open(id, &lock);
+    while !is_at_it(running.child.id())
+        && matches!(running.child.try_wait(), Ok(None))
+        && started.elapsed() < Duration::from_secs(2)
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    if is_back {
+        std::fs::rename(away, place.registry()).unwrap();
+    } else {
+        while matches!(running.child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// `two_that_begin_alike`, and the lock taken and the registry gone, as `is_replaced_beside` needs them.
+fn while_it_is_replaced(case: &str) -> (Place, PathBuf, std::fs::File) {
+    let (place, _) = two_that_begin_alike(case);
+    let lock = std::fs::File::open(place.state.join("workspaces.lock")).unwrap();
+    lock.lock().unwrap();
+    let away = place.world.root.join("away.json");
+    std::fs::rename(place.registry(), &away).unwrap();
+    std::fs::remove_file(place.world.root.join("fake/zoxide.calls")).unwrap();
+    (place, away, lock)
+}
+
+/// The registry comes back as soon as another project was found for the word, or the lock is waited for: it is the
+/// project with just that name that is opened, recorded or gets the note, and no other.
+#[test]
+fn while_a_writer_replaces_the_registry_a_word_names_no_other_project() {
+    let mut wrong = Vec::new();
+    for args in BY_A_WORD {
+        // (Not the one that would start a session: this world has no program for that.)
+        if args[1] == "--" {
+            continue;
+        }
+        let case = format!("replaced-{}{}", args[0], args[1]);
+        let (place, away, lock) = while_it_is_replaced(&case);
+        let mut running = place.start(args, &[]);
+        is_replaced_beside(&place, &mut running, &away, true);
+        drop(lock);
+        let ended = running.finish();
+        let entries = place.entries(&place.registry());
+        let notes = std::fs::read_dir(place.state.join("notes"));
+        let notes: Vec<_> = notes.into_iter().flatten().flatten().collect();
+        let notes: Vec<_> = notes.iter().map(|it| it.file_name()).collect();
+        let is_of_another = |name: &OsString| name.to_string_lossy().contains("omega-two");
+        let is_other = ended.out.contains("omega-two") || notes.iter().any(is_of_another);
+        if !ended.ok() || entries != ["omega"] || is_other {
+            wrong.push(format!("{args:?}: {entries:?}, {notes:?}: {ended:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// So also where what is to be the registry lies beside its place, as it does while a writer is at it: that is no
+/// interrupted replacement as long as the lock is held.
+#[test]
+fn what_a_writer_at_work_has_beside_the_registry_is_not_interrupted() {
+    let mut wrong = Vec::new();
+    for args in [
+        &["open", "--cd", "--", "omega"][..],
+        &["resume", "--note", "a note", "--", "omega"],
+        &["open", "--list"],
+        &["resume", "--json"],
+    ] {
+        let case = format!("at-work-{}{}", args[0], args[1]);
+        let (place, away, lock) = while_it_is_replaced(&case);
+        let beside = place.state.join(format!(".{REGISTRY}.ws-tmp-77"));
+        std::fs::rename(&away, &beside).unwrap();
+        let mut running = place.start(args, &[]);
+        is_replaced_beside(&place, &mut running, &beside, true);
+        drop(lock);
+        let ended = running.finish();
+        let entries = place.entries(&place.registry());
+        if !ended.ok() || !ended.err.is_empty() || entries != ["omega"] {
+            wrong.push(format!("{args:?}: {entries:?}: {ended:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What it finds then is read to the end while it has the lock: another writer could be at it right after. (The
+/// registry is a large one here, so that this takes long enough to be seen.)
+#[cfg(target_os = "linux")]
+#[test]
+fn a_reader_has_the_lock_for_as_long_as_it_reads() {
+    let (place, away, lock) = while_it_is_replaced("reads-locked");
+    let said = std::fs::read(&away).unwrap();
+    let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+    said["workspaces"]["omega"]["of-another-version"] = serde_json::json!("x".repeat(24 << 20));
+    std::fs::write(&away, said.to_string()).unwrap();
+    let mut running = place.start(&["open", "--list"], &[]);
+    is_replaced_beside(&place, &mut running, &away, true);
+    lock.unlock().unwrap();
+    let mut held = Duration::ZERO;
+    while matches!(running.child.try_wait(), Ok(None)) {
+        let at = std::time::Instant::now();
+        let is_held = lock.try_lock().is_err();
+        if !is_held {
+            lock.unlock().unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        if is_held {
+            held += at.elapsed();
+        }
+    }
+    let ended = running.finish();
+    assert!(ended.ok() && ended.err.is_empty(), "{:?}", ended.err);
+    println!("the reader was seen with the lock for {held:?}");
+    assert!(held > Duration::from_millis(50), "only for {held:?}");
+}
+
+/// Where no registry is found and the lock cannot be had at all (a lock file of another account, a disk that is
+/// read-only), nobody can tell whether there is one: that is said, and no project is taken for a word.
+#[cfg(unix)]
+#[test]
+fn where_the_lock_cannot_be_had_no_registry_is_not_none_yet() {
+    use std::os::unix::fs::PermissionsExt;
+    let (place, _) = two_that_begin_alike("lock-of-another");
+    if left::reads_anything(&place.world.root) {
+        return; // (this account may open everything)
+    }
+    std::fs::remove_file(place.registry()).unwrap();
+    let lock = place.state.join("workspaces.lock");
+    std::fs::set_permissions(&lock, PermissionsExt::from_mode(0o400)).unwrap();
+    let before = all_of(&place.state);
+    let mut wrong = Vec::new();
+    for (args, code) in [
+        (&["open", "--cd", "--", "omega"][..], 1),
+        (&["resume", "--note", "a note", "--", "omega"], 1),
+        (&["resume", "--json"], 1),
+        (&["open", "--list"], 0),
+    ] {
+        let ended = place.ws(args, &[]);
+        let is_said = ended.err.contains(&lock.display().to_string());
+        let is_a_list = args[1] == "--list";
+        let is_incomplete = ended.err.contains("is incomplete, and") == is_a_list;
+        if ended.code != Some(code) || !is_said || (is_a_list && !is_incomplete) {
+            wrong.push(format!("{args:?}: {ended:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(all_of(&place.state), before);
+    let ended = place.ws(&["complete", "open", ""], &[]);
+    assert!(ended.ok() && ended.err.is_empty(), "{ended:?}");
+}
+
+/// It does not come back for as long as the lock is waited for: then nobody can tell which project a word names.
+/// None is taken, and nothing is changed, and the lock's own words say why; a list says that it is incomplete.
+#[test]
+fn while_a_writer_does_not_end_no_project_is_taken_for_a_word() {
+    let mut wrong = Vec::new();
+    let short = [("WS_DEBUG_REGISTRY_LOCK_MS", "300")];
+    let lists: [(&[&str], i32); 4] = [
+        (&["open", "--list"], 0),
+        (&["open", "--names"], 0),
+        (&["resume", "--list"], 0),
+        (&["resume", "--json"], 1),
+    ];
+    let words = BY_A_WORD.map(|args| (args, 1));
+    for (n, (args, code)) in words.into_iter().chain(lists).enumerate() {
+        let (place, away, _lock) = while_it_is_replaced(&format!("does-not-end-{n}"));
+        let before = all_of(&place.state);
+        let mut running = place.start(args, &short);
+        is_replaced_beside(&place, &mut running, &away, false);
+        let ended = running.finish();
+        let is_a_list = n >= BY_A_WORD.len();
+        let why = "another ws has been updating the workspace registry for 300 ms: it holds the lock file ";
+        let first = match is_a_list {
+            true => "the list of projects is incomplete, and ",
+            false => "",
+        };
+        let is_said = ended.err.contains(&format!("{first}{why}"));
+        let is_other = !is_a_list && ended.out.contains("omega-two");
+        if ended.code != Some(code) || !is_said || is_other || all_of(&place.state) != before {
+            wrong.push(format!("{args:?}: {ended:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Where no `ws` has written a registry (there is no lock file) nothing is waited for, and none is made by what only
+/// looks. Where a person has removed it, the lock is free: that is no registry, at once, and a word names what is found.
+#[test]
+fn a_registry_that_was_never_there_or_was_removed_is_not_waited_for() {
+    let place = place("never-there");
+    let lock = place.state.join("workspaces.lock");
+    let at_once = |ended: &Ended| {
+        assert!(ended.ok() && ended.err.is_empty(), "{ended:?}");
+        assert!(ended.took < A_READERS_WAIT, "{ended:?}");
+    };
+    for args in [
+        &["open", "--list"][..],
+        &["resume", "--json"],
+        &["complete", "open", ""],
+    ] {
+        at_once(&place.ws(args, &[]));
+        assert!(!lock.exists(), "{args:?}: a lock file was made");
+    }
+    at_once(&place.ws(&["open", "--cd", "--", "alpha"], &[]));
+    assert_eq!(place.entries(&place.registry()), ["alpha"]);
+
+    let (place, _) = two_that_begin_alike("removed");
+    std::fs::remove_file(place.registry()).unwrap();
+    at_once(&place.ws(&["open", "--list"], &[]));
+    at_once(&place.ws(&["resume", "--json"], &[]));
+    let ended = place.ws(&["open", "--cd", "--", "omega"], &[]);
+    at_once(&ended);
+    assert!(ended.out.contains("omega-two"), "{ended:?}");
+    assert_eq!(place.entries(&place.registry()), ["omega-two"]);
+}
+
+/// Completion is asked at every key: it does not wait for the lock either.
+#[test]
+fn completion_waits_for_no_writer() {
+    let (place, _away, _lock) = while_it_is_replaced("complete-locked");
+    for words in [["complete", "open", ""], ["complete", "resume", ""]] {
+        let ended = place.ws(&words, &[]);
+        assert_eq!((ended.code, ended.err.as_str()), (Some(0), ""), "{ended:?}");
+        assert!(ended.took < A_READERS_WAIT, "{ended:?}");
+    }
 }
