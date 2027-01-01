@@ -331,7 +331,7 @@ pub(crate) fn replace(
     let started = std::time::Instant::now();
     while cfg!(unix) && ended.is_ok() && is_gone(path) && started.elapsed().as_secs() < 1 {
         #[cfg(test)]
-        cut_short::WAITED.set(cut_short::WAITED.get() + 1);
+        cut_short::waited();
         std::thread::sleep(A_MOMENT);
     }
     let now = seen(path, most);
@@ -849,8 +849,8 @@ pub(crate) mod cut_short {
     /// looked at yet), "unread" (a file could not be read to compare it), "refused" (Windows
     /// refused a rename, which is tried again), "its place" (where a new file goes is worked out),
     /// "to be renamed", "has its name" (or was not renamed),
-    /// "to be looked at" (right after that), "to be changed" (a reconcile has looked at everything,
-    /// and writes next).
+    /// "to be looked at" (right after that), "waited for" (it is not found, and waited for), "to be changed" (a
+    /// reconcile has looked at everything, and writes next).
     pub(crate) fn at(point: &'static str, what: impl FnOnce() + 'static) {
         AT.with_borrow_mut(|all| all.push((point, Box::new(what))));
     }
@@ -863,6 +863,11 @@ pub(crate) mod cut_short {
         if let Some(what) = what {
             what();
         }
+    }
+
+    pub(crate) fn waited() {
+        WAITED.set(WAITED.get() + 1);
+        reached("waited for");
     }
 
     /// Do `what` once, right after the next temporary file is whole.
@@ -883,10 +888,15 @@ pub(crate) mod cut_short {
 
     /// Run `act`, for which only the first bytes of each new file in `dir` find room.
     pub(crate) fn full<T>(dir: &Path, act: impl FnOnce() -> T) -> T {
-        FULL.set(Some(dir.to_path_buf()));
+        fill_up(Some(dir));
         let done = act();
-        FULL.set(None);
+        fill_up(None);
         done
+    }
+
+    /// From now on only the first bytes of each new file in `dir` find room. (`None`: all do again.)
+    pub(crate) fn fill_up(dir: Option<&Path>) {
+        FULL.set(dir.map(Path::to_path_buf));
     }
 
     pub(crate) fn filled(dir: &Path, file: &File, done: io::Result<()>) -> io::Result<()> {
@@ -1320,7 +1330,7 @@ mod tests {
 
     /// Something else can hold the file, another process or the system itself: it is found a little later then (a
     /// hosted run in WSL 2 showed it, on a disk of Windows). It is in place, and it is that very file: nothing is
-    /// written twice, and nothing is left beside it.
+    /// put there twice, and nothing is left beside it.
     #[cfg(unix)]
     #[test]
     fn what_is_found_a_little_later_is_in_place() {
@@ -1382,15 +1392,19 @@ mod tests {
     }
 
     /// Something else gets the name while it is waited for. What that is counts as ever: another file, or what cannot
-    /// be read, came later, and stays as it is; but that very file with other bytes in it is no success.
+    /// be read, came later, and stays as it is; but that very file with other bytes in it is no success. In each case
+    /// what was written is nowhere else any more, as far as anybody can tell: the copy of it stays.
     #[cfg(unix)]
     #[test]
     fn what_comes_while_it_is_waited_for_counts_as_ever() {
         let dir = scratch("meanwhile");
         let to = dir.join("index");
-        for case in ["another file", "no file", "other bytes"] {
+        for case in ["another file", "the one before", "no file", "other bytes"] {
             std::fs::write(&to, b"before").unwrap();
+            std::fs::hard_link(&to, dir.join("linked")).unwrap();
             hide(&to, 300, move |away, to| match case {
+                // (Something had kept it. It is another file's turn all the same: a person or a program put it there.)
+                "the one before" => std::fs::rename(to.with_file_name("linked"), to).unwrap(),
                 "another file" => {
                     std::fs::write(to.with_file_name("theirs"), b"theirs").unwrap();
                     std::fs::rename(to.with_file_name("theirs"), to).unwrap();
@@ -1409,23 +1423,300 @@ mod tests {
                 let said = ended.unwrap_err().to_string();
                 let words = "what is there now is not what was there before";
                 assert!(said.contains(CHANGED) && said.contains(words), "{said}");
-                assert_eq!(all, [b"ours"]);
             } else {
                 assert!(ended.unwrap(), "{case}");
-                assert_eq!(all, Vec::<Vec<u8>>::new(), "{case}");
             }
+            assert_eq!(all, [b"ours"], "{case}");
             if case == "no file" {
                 assert!(to.is_dir());
                 std::fs::remove_dir(&to).unwrap();
             } else {
-                assert_eq!(std::fs::read(&to).unwrap(), b"theirs", "{case}");
+                let is = [&b"theirs"[..], b"before"][usize::from(case == "the one before")];
+                assert_eq!(std::fs::read(&to).unwrap(), is, "{case}");
             }
             assert!((1..=100).contains(&cut_short::WAITED.get()), "{case}");
+            let _ = std::fs::remove_file(dir.join("linked"));
             for path in left {
                 std::fs::remove_file(path).unwrap();
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Before anything is waited for, what was written is there once more, whole and with the mode it was given: should
+    /// this process be ended meanwhile, that is all that is left of it. Once the file itself was read at its place, and
+    /// no sooner, the copy goes. So it is also where the copy has a directory of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_is_there_before_anything_is_waited_for() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("copy-first");
+        for is_beside in [true, false] {
+            let (to, kept) = (dir.join("index"), dir.join("kept"));
+            let aside = if is_beside { &dir } else { &kept };
+            std::fs::write(&to, b"before").unwrap();
+            hide(&to, 200, |away, to| std::fs::rename(away, to).unwrap());
+            let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let (at, all) = (aside.join("index"), seen.clone());
+            cut_short::at("waited for", move || {
+                let left = left_beside(&at).unwrap();
+                let what = |path: &PathBuf| {
+                    let mode = path.metadata().unwrap().permissions().mode() & 0o777;
+                    (std::fs::read(path).unwrap(), mode)
+                };
+                *all.borrow_mut() = left.iter().map(what).collect();
+            });
+            let by = [&*dir, aside];
+            let ended = replace(by, &to, b"ours", Some(0o600), true, &mut || true);
+            assert!(ended.unwrap(), "beside it: {is_beside}");
+            let copies = seen.take();
+            assert_eq!(
+                copies,
+                [(b"ours".to_vec(), 0o600)],
+                "beside it: {is_beside}"
+            );
+            assert_eq!(std::fs::read(&to).unwrap(), b"ours");
+            let left = [&to, &aside.join("index")].map(|at| left_beside(at).unwrap());
+            assert_eq!(left, [Vec::<PathBuf>::new(), Vec::new()]);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The copy cannot be made: no room for it or only for its first bytes, nothing may be made there, or its directory
+    /// is a link. Then only this process has what was written, as far as it can tell, and nothing is waited for. That is
+    /// an error, although the file may be found a little later, and it says so; no part of a copy is left. It is tried
+    /// once more, and what is kept then is named.
+    #[cfg(unix)]
+    #[test]
+    fn without_a_copy_nothing_is_waited_for() {
+        use std::os::unix::fs::PermissionsExt;
+        let allow = |dir: &Path, mode| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for how in ["no room", "no room at first", "not allowed", "a link"] {
+            let dir = scratch(&format!("no-copy-{}", how.replace(' ', "-")));
+            let (to, kept) = (dir.join("index"), dir.join("kept"));
+            std::fs::write(&to, b"before").unwrap();
+            make_private(&kept).unwrap();
+            if how == "a link" {
+                std::fs::rename(&kept, dir.join("elsewhere")).unwrap();
+                std::os::unix::fs::symlink(dir.join("elsewhere"), &kept).unwrap();
+            }
+            cut_short::WAITED.set(0);
+            let (at, away, aside) = (to.clone(), dir.join("away"), kept.clone());
+            cut_short::at("has its name", move || {
+                std::fs::rename(at, away).unwrap();
+                match how {
+                    "not allowed" => allow(&aside, 0o500),
+                    "a link" => {}
+                    _ => cut_short::fill_up(Some(&aside)),
+                }
+                if how == "no room at first" {
+                    cut_short::afterwards(|| cut_short::fill_up(None));
+                }
+            });
+            let started = std::time::Instant::now();
+            let ended = replace([&dir, &kept], &to, b"ours", None, true, &mut || true);
+            let took = started.elapsed();
+            cut_short::fill_up(None);
+            allow(&kept, 0o700);
+            let left = left_beside(&kept.join("index")).unwrap();
+            if how == "not allowed" && !left.is_empty() {
+                continue; // (this account may write everywhere)
+            }
+            let said = ended.unwrap_err().to_string();
+            assert_eq!(cut_short::WAITED.get(), 0, "{how}: {said}");
+            assert!(took.as_millis() < 900, "{how}: {took:?}");
+            assert!(said.contains("it can still come up"), "{how}: {said}");
+            if how == "no room at first" {
+                assert_eq!(left.len(), 1, "{said}");
+                assert_eq!(std::fs::read(&left[0]).unwrap(), b"ours");
+                let kept = format!("kept: {}", left[0].display());
+                assert!(said.contains(&kept), "{said}");
+            } else {
+                assert!(said.contains("nor to be written again"), "{how}: {said}");
+                assert_eq!(left, Vec::<PathBuf>::new(), "{how}");
+            }
+            // (It comes up after all: nothing has touched it.)
+            assert!(is_gone(&to) && left_beside(&to).unwrap().is_empty());
+            assert_eq!(std::fs::read(dir.join("away")).unwrap(), b"ours");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Where another file has the name by then, the copy of what was written stays, and that is said, with its name. Run in
+    /// a process of its own: what it says is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_stays_is_named() {
+        const NAME: &str = "core::fs::tests::a_copy_that_stays_is_named";
+        if let Some(to) = std::env::var_os("WS_TEST_STAYS").map(PathBuf::from) {
+            hide(&to, 200, |_, to| std::fs::write(to, b"theirs").unwrap());
+            return atomic_write(&to, b"ours", None).unwrap();
+        }
+        let dir = scratch("named");
+        let to = dir.join("index");
+        std::fs::write(&to, b"before").unwrap();
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
+            .env("WS_TEST_STAYS", &to)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ended.stderr);
+        assert!(ended.status.success(), "{said}");
+        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+        let left = left_beside(&to).unwrap();
+        assert_eq!(left.len(), 1, "{said}");
+        assert_eq!(std::fs::read(&left[0]).unwrap(), b"ours");
+        let is_named = said.contains(&left[0].display().to_string());
+        assert!(is_named && said.contains("is kept"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The workspace registry or the baseline index, with four entries of before, where a fifth is written: the new file
+    /// is not found after its rename, and never comes up again. This process is ended `when` it is waited for, or as its
+    /// copy is written, of which three bytes are there.
+    #[cfg(unix)]
+    fn ended_while_it_is_hidden(what: &str, when: &str, dir: &Path) {
+        use crate::workspace::registry;
+        let (root, name) = what_is_written(what, dir);
+        let (to, file) = (root.join(name), root.join(name));
+        let record = |n| {
+            if what == "registry" {
+                let check = |_: Option<&registry::Registry>| Ok(());
+                let (key, path) = (format!("s{n}"), format!("/p/{n}"));
+                registry::record_at(&file, &key, &path, "now", &check, &mut |_| {}).unwrap();
+            } else {
+                let mut store = crate::dotfiles::store::Store::open(&root, "/h");
+                let content = format!("content {n}");
+                store.record(&format!("k{n}"), content.as_bytes(), "~/.k", "test");
+                assert!(store.save());
+            }
+        };
+        (0..4).for_each(&record);
+        // (The content that the index names is written before it, and is not hidden.)
+        if what == "index" {
+            cut_short::at("has its name", || ());
+        }
+        let (when, by) = (when.to_string(), root.clone());
+        cut_short::at("has its name", move || {
+            let new = std::fs::read_to_string(&to).unwrap();
+            assert!(new.contains("s4") || new.contains("k4"), "{new}");
+            std::fs::rename(&to, by.join("away")).unwrap();
+            if when == "it is waited for" {
+                cut_short::at("waited for", || std::process::abort());
+                return;
+            }
+            cut_short::meanwhile(move || {
+                let left = left_beside(&by.join(name)).unwrap();
+                let file = std::fs::OpenOptions::new().write(true).open(&left[0]);
+                file.unwrap().set_len(3).unwrap();
+                std::process::abort()
+            });
+        });
+        record(4);
+    }
+
+    /// The directory and the name of that file below `dir`.
+    #[cfg(unix)]
+    fn what_is_written(what: &str, dir: &Path) -> (PathBuf, &'static str) {
+        match what {
+            "registry" => (dir.to_path_buf(), "workspaces.json"),
+            _ => (dir.join("dotfiles"), "baseline.json"),
+        }
+    }
+
+    /// This process is ended while the new registry, or the new index, is waited for. Everything that was in the one
+    /// before, and what was added, is in the copy beside it: nothing is begun anew over that, it is said, and put back it
+    /// is whole, the contents that an index names included. Ended while the copy is written, it is no whole one: that is
+    /// said, and nothing is begun anew either. (The file itself can still come up then. Where it does not, that is lost.)
+    #[cfg(unix)]
+    #[test]
+    fn what_was_waited_for_outlives_this_process() {
+        use crate::dotfiles::store::{IndexState, Store};
+        use crate::workspace::registry;
+        const NAME: &str = "core::fs::tests::what_was_waited_for_outlives_this_process";
+        if let Some(asked) = std::env::var_os("WS_TEST_ENDED") {
+            let asked = asked.into_string().unwrap();
+            let mut words = asked.splitn(3, '|');
+            let mut next = || words.next().unwrap();
+            let (what, when, dir) = (next(), next(), next());
+            return ended_while_it_is_hidden(what, when, Path::new(dir));
+        }
+        for what in ["registry", "index"] {
+            for when in ["it is waited for", "its copy is written"] {
+                let case = format!("{what}, ended as {when}");
+                let dir = scratch(&format!("ended-{}", case.replace([' ', ','], "-")));
+                let ended = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
+                    .env("WS_TEST_ENDED", format!("{what}|{when}|{}", dir.display()))
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&ended.stderr);
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(ended.status.signal(), Some(libc::SIGABRT), "{case}: {said}");
+                let (root, name) = what_is_written(what, &dir);
+                let to = root.join(name);
+                let new = std::fs::read(root.join("away")).unwrap();
+                let left = left_beside(&to).unwrap();
+                assert!(is_gone(&to) && left.len() == 1, "{case}: {left:?}");
+                let copy = std::fs::read(&left[0]).unwrap();
+                let is_whole = when == "it is waited for";
+                assert_eq!(copy == new, is_whole, "{case}");
+                // Nothing is begun anew beside it.
+                if what == "registry" {
+                    assert!(registry::look(&to).is_err(), "{case}");
+                    let check = |_: Option<&registry::Registry>| Ok(());
+                    let record = registry::record_at(&to, "s", "/p", "now", &check, &mut |_| {});
+                    assert!(record.unwrap_err().contains(&left[0].display().to_string()));
+                } else {
+                    let mut store = Store::open(&root, "/h");
+                    assert!(
+                        matches!(store.state(), IndexState::Interrupted(_)),
+                        "{case}"
+                    );
+                    let is_taken = store.record("other", b"another", "~/.other", "test");
+                    assert!(!is_taken && store.save(), "{case}");
+                }
+                assert!(is_gone(&to), "{case}: another one was begun");
+                let whole = |bytes: &[u8]| {
+                    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+                    let doc: serde_json::Value =
+                        serde_json::from_str(text).map_err(|error| error.to_string())?;
+                    let all = doc.get("workspaces").or(doc.get("files"));
+                    Ok(all
+                        .and_then(serde_json::Value::as_object)
+                        .map_or(0, |all| all.len()))
+                };
+                let said = interrupted(&to, 1 << 20, &whole).unwrap();
+                if !is_whole {
+                    assert!(said.contains("not usable"), "{case}: {said}");
+                    // (What is hidden comes up after all: all is as it was to be.)
+                    std::fs::rename(root.join("away"), &to).unwrap();
+                } else {
+                    assert!(said.contains("whole, 5 entries"), "{case}: {said}");
+                    assert_eq!(put_back(&to, 1 << 20, &whole, &digest(&new)), Ok(true));
+                }
+                assert_eq!(std::fs::read(&to).unwrap(), new, "{case}");
+                if what == "registry" {
+                    let Ok(registry::Found::Whole(found)) = registry::look(&to) else {
+                        panic!("{case}: it is not whole");
+                    };
+                    for n in 0..5 {
+                        assert_eq!(found.opened_of(&format!("s{n}")), Some("now"), "{case}");
+                    }
+                } else {
+                    let store = Store::open(&root, "/h");
+                    for n in 0..5 {
+                        let content = format!("content {n}").into_bytes();
+                        assert_eq!(store.content(&format!("k{n}")), Some(content), "{case}");
+                    }
+                }
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
+        }
     }
 
     /// Nothing is waited for where something has the name, or where it was not renamed: neither for a first one nor for
