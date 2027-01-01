@@ -405,3 +405,17 @@ program least of all. What I expect is what is written above for `busy`.
 - What is found while a file is hidden: not found by its first name, and not removed by it. It **is** in a listing of its directory. An
   empty file made under the first name is read as the file itself meanwhile; one under a name that no file had is not.
 - `busy`: 60 of 60 for each program, 0 of 1,754,602, 2,001,614 and 1,951,640 reads missed the registry. Not seen again, and not explained.
+
+**Twenty-first commit** (all jobs): the program is the pull request's with the strict refusal (`candidate`, 847 lines). Where nobody can
+tell what mise would deploy, or whether there is a copy of a private file in it, nothing is applied, whatever is set. Written before it ran:
+
+- `shown`: each of the 108 tests that are listed passes. Those of the strict refusal are in the list now. `whole`: none fails.
+- `breakages`: 145 changes. Of the 114 of before three are others now under their number (55, 74 and 113: what they took away is not said any
+  more); 31 are new, for the refusal, for the check itself and for what a hook says. Each pair of a change and a test that has to notice it is noticed,
+  after each of those tests has passed without a change.
+- `wsl`: as in the nineteenth, all of it: what is written, renamed, waited for and put back is the same, line by line, and so are the
+  lock and the registry. All checks as expected; for the program now, `ws` ended while it waits leaves one whole copy, and the next one
+  names it; two that write all the time: no write is called a failure, no registry is wrong, no file is left.
+- `busy`: no read misses the registry, or one or two do, in any of the programs. It is not explained what made the two that were ever seen.
+- `endpoint`: as before. Its three files, with their sums, replace those of run 53168400004 as what is proposed for the measurement.
+  Nothing of it runs on anybody's PC.

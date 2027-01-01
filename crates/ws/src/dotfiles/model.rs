@@ -905,8 +905,11 @@ fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
     ];
     if entry.state == "source_missing" {
         return Ok(item);
-    }
-    if !entry.template() {
+    } else if source.is_none() && (entry.state != "applied" || item.live_data.is_some()) {
+        // (As in `dir_items`: what nobody could look at is not what the repo has no more. It counts as that where mise had
+        // called both sides the same and neither is there by now: nothing is lost by it.)
+        bail!("{} is not there", entry.source.display());
+    } else if !entry.template() {
         item.intended = source;
         item.intended_known = true;
     } else if entry.state == "applied" {
@@ -926,7 +929,8 @@ fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
 /// managed and is never listed.
 fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>> {
     let mut rels: BTreeSet<String> = BTreeSet::new();
-    if entry.source.is_dir() {
+    // (One that is not there now, though mise does not call it missing, is not an empty one.)
+    if entry.state != "source_missing" || entry.source.is_dir() {
         walk(entry, &entry.source, "", &mut rels)?;
     }
     right_kind(&entry.path, true, home)?;
@@ -992,8 +996,7 @@ fn join_rel(root: &Path, rel: &str) -> PathBuf {
 /// The files under `dir`, as `/`-separated paths from the entry's source. A directory whose
 /// name is excluded is not entered; a symbolic link to a directory is not followed.
 fn walk(entry: &Entry, dir: &Path, rel_dir: &str, rels: &mut BTreeSet<String>) -> Result<()> {
-    for found in std::fs::read_dir(dir).with_context(|| format!("can't list {}", dir.display()))? {
-        let found = found?;
+    for found in fs::entries(dir).with_context(|| format!("can't list {}", dir.display()))? {
         let Some(name) = found.file_name().to_str().map(str::to_string) else {
             bail!(
                 "{} has a name that is not valid UTF-8, so it cannot be given a baseline",
@@ -1234,6 +1237,44 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    /// A source whose listing fails, before its first entry or after some of them, or that of a directory in it, was not
+    /// looked through. That is an error of the whole check, and never taken for what was seen until then. (Where the
+    /// check can't run for another reason: `a_listing_that_ends_early_is_no_listing`, in `apply`.)
+    #[test]
+    fn a_source_that_is_not_listed_to_its_end_is_an_error() {
+        let s = Scratch::new("cut-short");
+        let source = s.repo().join("dotfiles/d");
+        for at in ["one", "two", "in/one", "in/two", "in/side/one"] {
+            s.write(&source.join(at), b"the repo's\n");
+        }
+        let store = s.store();
+        let status = s.status(&[("~/d", "dotfiles/d", "copy", "differs")], &[]);
+        let whole = s.load(&store, status.clone());
+        assert_eq!((whole.errors.len(), whole.items.len()), (0, 5));
+        let mut wrong = Vec::new();
+        for cut in [
+            source.clone(),
+            source.join("in"),
+            source.join("in").join("side"),
+        ] {
+            let all = std::fs::read_dir(&cut).unwrap().count();
+            for seen in 0..=all {
+                for kind in [
+                    std::io::ErrorKind::PermissionDenied,
+                    std::io::ErrorKind::NotFound,
+                    std::io::ErrorKind::Other,
+                ] {
+                    let model =
+                        fs::cut_short::listing(&cut, seen, kind, || s.load(&store, status.clone()));
+                    if model.status_ok || model.errors.is_empty() || !model.items.is_empty() {
+                        wrong.push((cut.clone(), seen, kind, model.items.len()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
     }
 
     /// mise says that a source is missing. Whether it was is told by what was read, each time the same: one that comes or

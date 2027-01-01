@@ -1,12 +1,12 @@
-# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1337,7 +1337,7 @@
-     let doc = model::status().inspect_err(says).unwrap_or_default();
-     let copied = |it: &&Value| !matches!(it["mode"].as_str(), Some("symlink" | "symlink-each"));
-     let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
--    let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
-+    let source = |file| named(file, "source").unwrap_or_default();
-     let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
-     let more = left.len() < asked.len().max(1);
-     left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
+@@ -1356,7 +1356,7 @@
+     // (The one that the check itself goes by.)
+     let first = |it: &Value| named(&it["origin"], "source").or_else(|| named(it, "source"));
+     let source = |it| first(it).ok_or_else(|| format!("mise names no source for {}", it["target"]));
+-    let mut left: Vec<_> = files.into_iter().map(source).collect::<Result<_, _>>()?;
++    let mut left: Vec<_> = files.into_iter().filter_map(|it| source(it).ok()).collect();
+     left.extend(is_any.then(|| repo.clone()));
+     let mut seen = Vec::new();
+     while let Some(path) = left.pop() {

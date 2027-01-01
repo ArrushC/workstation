@@ -1,12 +1,12 @@
 # noticed-by: interrupted_index a_file_that_cannot_be_read_stops_nothing_where_the_check_cannot_run
---- a/crates/ws/src/dotfiles/apply.rs
-+++ b/crates/ws/src/dotfiles/apply.rs
-@@ -413,7 +413,7 @@
-             "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so it may go on without: a local \
-              edit it overwrites may not be recoverable, and private files from outside the checkout be deployed."
-         ));
--        return last_look(false, [&reconcile::sources(&[]), &[]]);
-+        return last_look(false, [&reconcile::sources(&[]); 2]);
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1371,7 +1371,7 @@
+             let is_lfs = |it: &PathBuf| it.starts_with(&git) && it.ends_with("lfs");
+             left.extend(all.filter(|it| !(is_lfs(it) || it.is_symlink() && !it.is_file())));
+         } else if is.is_file() {
+-            let is = fs::fingerprint(&path, fs::read_bytes(&path).unwrap_or_default().as_deref());
++            let is = fs::fingerprint(&path, fs::read_bytes(&path).map_err(says)?.as_deref());
+             seen.extend([(PathBuf::new(), None), (path, is)]);
+         }
      }
-     err(&format!(
-         "wsa: nothing applied: the local-edit check couldn't run ({why}). Without it, a local edit the apply \

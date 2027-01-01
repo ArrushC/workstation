@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_apply_stops_where_its_check_says_nothing_and_where_the_index_goes_later
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -419,7 +419,7 @@
+         warn(&format!(
+             "wsa: {why}. WS_NO_BACKUP=1 is set, so it may go on without: a local edit it overwrites may not be recoverable."
+         ));
+-        return last_look(false, &[]);
++        return Decision::Apply { backed_up: false };
+     } else {
+         err(&format!(
+             "wsa: nothing applied: {why}. Without it, a local edit the apply overwrites would have no backup. Fix what stopped \

@@ -772,28 +772,43 @@ fn no_config_root_skips_only_that_check() {
 }
 
 /// Changed with design 5.4 (the Python's `a_status_that_fails_applies_with_a_warning_and_
-/// mises_exit_code`): a first check that cannot run stops the apply, exit 1. With the
-/// override it warns and applies, and the exit status is mise's own.
+/// mises_exit_code`): a first check that cannot run stops the apply, exit 1. Changed again with the
+/// owner's decision of 2027-01-01: so it does with the override, where mise does not say what it would
+/// deploy. Where it says it and the check cannot run for another reason, the override warns and applies,
+/// and the exit status is mise's own.
 #[test]
-fn a_status_that_fails_stops_unless_overridden() {
+fn a_status_that_fails_stops_and_the_override_is_for_other_failures() {
     let host = deployed("status-fails");
     std::fs::write(host.dir.join("bootstrap.code"), "3").unwrap();
     host.mise_says("template error", 1);
     let seen = run(&host, &[]);
     stopped(&host, &seen, &format!("{COULDNT} (template error)"));
-    assert!(seen.err.contains("WS_NO_BACKUP=1"), "{seen:?}");
+    // (Named to say that it doesn't help here.)
+    assert!(
+        seen.err.contains("(WS_NO_BACKUP=1 does not change that.)"),
+        "{seen:?}"
+    );
     assert!(!seen.out.contains(RAN));
 
     let mut command = wsa(&host, &[]);
     command.env("WS_NO_BACKUP", "1");
     let seen = Seen::of(command.output().unwrap());
+    stopped(&host, &seen, &format!("{COULDNT} (template error)"));
+    assert!(!seen.err.contains("WS_NO_BACKUP=1 is set"), "{seen:?}");
+    assert!(!seen.out.contains(RAN));
+
+    // (A directory where the repo has a file.)
+    let host = deployed("status-says-it");
+    std::fs::write(host.dir.join("bootstrap.code"), "3").unwrap();
+    host.entries(&[RC_DIFFERS], "");
+    std::fs::remove_file(live(&host)).unwrap();
+    host.write(&live(&host).join("notes.txt"), b"precious\n");
+    let mut command = wsa(&host, &[]);
+    command.env("WS_NO_BACKUP", "1");
+    let seen = Seen::of(command.output().unwrap());
     assert_eq!(seen.code, 3, "{seen:?}"); // mise's own status
-    assert!(
-        seen.err.contains(&format!(
-            "{COULDNT} (template error). WS_NO_BACKUP=1 is set"
-        )),
-        "{seen:?}"
-    );
+    assert!(seen.err.contains(COULDNT), "{seen:?}");
+    assert!(seen.err.contains("). WS_NO_BACKUP=1 is set"), "{seen:?}");
     assert!(!seen.out.contains(RAN));
     // Nothing was backed up, so mise is not told anything was.
     assert_eq!(

@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index what_is_only_tracked_or_removed_needs_no_source
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1348,7 +1348,7 @@
+     let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+     let doc = model::status()?;
+     let files = doc["files"].as_array().ok_or("mise lists no files")?;
+-    let others = ["symlink", "symlink-each", "track", "absent"];
++    let others = ["symlink", "symlink-each", "track"];
+     let copied = |it: &&Value| !others.contains(&it["mode"].as_str().unwrap_or_default());
+     let (mut files, rest): (Vec<_>, Vec<_>) = files.iter().filter(copied).partition(is_asked);
+     let is_any = files.len() < asked.len();

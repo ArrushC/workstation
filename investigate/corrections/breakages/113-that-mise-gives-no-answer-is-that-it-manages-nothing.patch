@@ -1,0 +1,19 @@
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
+# noticed-by: interrupted_index an_edit_that_applies_is_not_started_where_mise_gives_no_answer
+# noticed-by: interrupted_index a_source_outside_the_checkout_is_looked_at_or_nothing_is_applied
+# noticed-by: baseline the_override_goes_ahead_without_a_backup_and_never_without_an_inventory
+# noticed-by: apply a_status_that_fails_stops_and_the_override_is_for_other_failures
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1346,8 +1346,9 @@
+     let named = |file: &Value, at: &str| file[at].as_str().filter(|it| !it.is_empty()).map(full);
+     let asked: Vec<_> = asked.iter().map(|arg| Some(full(arg))).collect();
+     let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+-    let doc = model::status()?;
+-    let files = doc["files"].as_array().ok_or("mise lists no files")?;
++    let doc = model::status().unwrap_or_default();
++    let none = Vec::new();
++    let files = doc["files"].as_array().unwrap_or(&none);
+     let others = ["symlink", "symlink-each", "track", "absent"];
+     let copied = |it: &&Value| !others.contains(&it["mode"].as_str().unwrap_or_default());
+     let (mut files, rest): (Vec<_>, Vec<_>) = files.iter().filter(copied).partition(is_asked);

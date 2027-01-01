@@ -1,0 +1,14 @@
+# noticed-by: interrupted_index where_the_check_cannot_run_the_variable_that_lets_an_apply_go_on_is_named
+# noticed-by: interrupted_index what_is_known_to_be_empty_stops_nothing
+# noticed-by: baseline the_override_goes_ahead_without_a_backup_and_never_without_an_inventory
+# noticed-by: baseline an_incomplete_or_malformed_status_entry_stops_the_apply
+--- a/crates/ws/src/dotfiles/hook.rs
++++ b/crates/ws/src/dotfiles/hook.rs
+@@ -211,6 +211,7 @@
+         (Ok(found), _) if found.discloses => STOP_APPLY,
+         (Ok(_), _) if is_backed_up => 0,
+         (Err(why), _) if reconcile::may_disclose(&[], &format!("{UNKNOWN} ({why})")) => STOP_APPLY,
++        (Err(_), Some(_)) if true => STOP_APPLY,
+         (Err(why), Some(set)) => {
+             term::warn(&format!(
+                 "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \

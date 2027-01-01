@@ -1,8 +1,8 @@
 # noticed-by: interrupted_index no_variable_lets_private_files_out_where_the_check_cannot_run
-# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
 --- a/crates/ws/src/dotfiles/hook.rs
 +++ b/crates/ws/src/dotfiles/hook.rs
-@@ -74,7 +74,7 @@
+@@ -77,7 +77,7 @@
          // again when it is done: what it looks at takes a while.
          let stops = || store::refuses(STOPPED);
          move || match what.as_str() {

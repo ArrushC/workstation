@@ -39,15 +39,17 @@
 //! Fail closed (design 5.4). If the check cannot run (mise's status fails or is not the
 //! document ws reads, a file cannot be read, the store cannot be opened, this binary is older
 //! than the checkout's pin), nothing is applied: without the check a local edit would be
-//! overwritten with no backup. `WS_NO_BACKUP=1` is the way past, for recovery: the apply goes
-//! ahead with a warning, as it does past a backup that fails. It never stands in for the
-//! answer to the question: an apply that would overwrite a local edit still asks.
+//! overwritten with no backup. `WS_NO_BACKUP=1` is the way past, for recovery, as long as mise
+//! says what it would deploy (see below): the apply goes ahead with a warning, as it does past
+//! a backup that fails. It never stands in for the answer to the question: an apply that would
+//! overwrite a local edit still asks.
 //!
 //! No variable is the way past what `last_look` finds right before mise is started: an index
 //! whose replacement was interrupted, a home that is not known or whose path is not UTF-8 (mise
 //! would work with another directory), or copies of private files that an older ws kept where mise
-//! would deploy them. (Where the check could not run, those are looked for in the sources that mise
-//! names, or in all of the checkout where it names none. That one outside of it is not found then is said.)
+//! would deploy them. Where the check could not run, those are looked for in the sources that mise
+//! names, and where that cannot be done either, nothing is applied: what nobody could look at is no
+//! backup that somebody does without (`reconcile::may_disclose`).
 //!
 //! What lies between the marks of a block that mise edits into a file is not compared: an edit
 //! there is lost. Where such a block differs, "no local edit would be overwritten" is not said
@@ -320,7 +322,7 @@ fn decide(refusal: Option<String>) -> Decision {
     if found.risky.is_empty() {
         out(&format!("wsa: checked {}", found.checked));
         // The pre-dotfiles hook looks again as mise applies, and backs up what it finds.
-        return last_look(false, [&found.seen; 2]);
+        return last_look(false, &found.seen);
     }
     // (What would be disclosed is not shown, asked about or copied first.)
     if reconcile::discloses(&found.seen, "nothing applied") || !confirm(&found.risky, &home) {
@@ -372,14 +374,14 @@ fn decide(refusal: Option<String>) -> Decision {
             out(&format!(
                 "wsa: backed up {count} file(s) first: {dir}  (ws reconcile --backups)"
             ));
-            last_look(true, [&last.seen; 2])
+            last_look(true, &last.seen)
         }
         Err(problem) if no_backup => {
             warn(&format!(
                 "wsa: {problem} WS_NO_BACKUP=1 is set, so the apply goes ahead without that backup: what it \
                  overwrites may not be recoverable."
             ));
-            last_look(false, [&fresh.seen; 2])
+            last_look(false, &fresh.seen)
         }
         Err(problem) => {
             err(&format!(
@@ -392,11 +394,11 @@ fn decide(refusal: Option<String>) -> Decision {
 }
 
 /// Right before mise is started: nothing is applied while the baseline index is interrupted, where a copy
-/// of a private file is among what would be `deployed`, or if a file is not as it was `seen` (none is given where
-/// the check could not run). Since the check read them it had templates rendered, and what a person saved then may
+/// of a private file is among what was `seen`, or if a file is not as it was then (none is given where the
+/// check could not run). Since the check read them it had templates rendered, and what a person saved then may
 /// be in no copy.
-fn last_look(backed_up: bool, [deployed, seen]: [&[(PathBuf, fs::Fingerprint)]; 2]) -> Decision {
-    if store::refuses("nothing applied") || reconcile::discloses(deployed, "nothing applied") {
+fn last_look(backed_up: bool, seen: &[(PathBuf, fs::Fingerprint)]) -> Decision {
+    if store::refuses("nothing applied") || reconcile::discloses(seen, "nothing applied") {
         return Decision::Stop;
     }
     if let Some((path, _)) = seen.iter().find(|it| !fs::is_as_seen(it)) {
@@ -407,19 +409,23 @@ fn last_look(backed_up: bool, [deployed, seen]: [&[(PathBuf, fs::Fingerprint)]; 
     Decision::Apply { backed_up }
 }
 
+/// Where the check could not run, `no_backup` is the way past it, and it is named only where it is one: what mise would
+/// deploy is looked at first.
 fn couldnt_run(why: &str, no_backup: bool) -> Decision {
-    if no_backup {
+    let why = format!("the local-edit check couldn't run ({why})");
+    if reconcile::may_disclose(&[], "nothing applied") {
+        err(&format!("wsa: nothing applied: {why}"));
+    } else if no_backup {
         warn(&format!(
-            "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so it may go on without: a local \
-             edit it overwrites may not be recoverable, and private files from outside the checkout be deployed."
+            "wsa: {why}. WS_NO_BACKUP=1 is set, so it may go on without: a local edit it overwrites may not be recoverable."
         ));
-        return last_look(false, [&reconcile::sources(&[]), &[]]);
+        return last_look(false, &[]);
+    } else {
+        err(&format!(
+            "wsa: nothing applied: {why}. Without it, a local edit the apply overwrites would have no backup. Fix what stopped \
+             the check and run wsa again; to apply without the check and without a backup, set WS_NO_BACKUP=1 for that run."
+        ));
     }
-    err(&format!(
-        "wsa: nothing applied: the local-edit check couldn't run ({why}). Without it, a local edit the apply \
-         overwrites would have no backup. Fix what stopped the check and run wsa again; to apply without the \
-         check and without a backup, set WS_NO_BACKUP=1 for that run."
-    ));
     Decision::Stop
 }
 
@@ -725,6 +731,53 @@ fn confirm(risky: &[(Item, &'static str)], home: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A source whose listing fails, before its first entry or after some of them, or that of a directory in it, was not
+    /// looked through: what was seen until then says nothing of the rest. So no variable lets an apply go on, whether or
+    /// not a copy of a private file is behind it. (In a process of its own: the state directory and the checkout are
+    /// named in its environment.)
+    #[test]
+    fn a_listing_that_ends_early_is_no_listing() {
+        use fs::cut_short::listing;
+        let name = "a_listing_that_ends_early_is_no_listing";
+        let Some(dir) = reconcile::tests::in_a_process_of_its_own("apply", name) else {
+            return;
+        };
+        let source = dir.join("outside/d");
+        let inside = source.join("in/side");
+        std::fs::create_dir_all(&inside).unwrap();
+        for at in [&source, &source.join("in"), &inside] {
+            std::fs::write(at.join("one"), "one\n").unwrap();
+            std::fs::write(at.join("two"), "two\n").unwrap();
+        }
+        model::SAID.set(Some(serde_json::json!({"files": [
+            {"target": "~/d", "source": source, "mode": "copy", "state": "differs"},
+        ]})));
+        let goes_on = || matches!(couldnt_run("a reason", true), Decision::Apply { .. });
+        let mut wrong = Vec::new();
+        for is_private in [false, true] {
+            if is_private {
+                let data = b"synthetic private content\n";
+                std::fs::write(inside.join(store::sha(data)), data).unwrap();
+            }
+            assert_eq!(goes_on(), !is_private, "it is listed to its end");
+            for cut in [&source, &source.join("in"), &inside] {
+                let all = std::fs::read_dir(cut).unwrap().count();
+                for seen in 0..=all {
+                    for kind in [
+                        std::io::ErrorKind::PermissionDenied,
+                        std::io::ErrorKind::NotFound,
+                        std::io::ErrorKind::Other,
+                    ] {
+                        if listing(cut, seen, kind, goes_on) {
+                            wrong.push((is_private, cut.clone(), seen, kind));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+    }
 
     fn asks(args: &[&str]) -> Option<Result<(), String>> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();

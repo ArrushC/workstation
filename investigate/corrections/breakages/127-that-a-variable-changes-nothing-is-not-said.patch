@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
+# noticed-by: interrupted_index one_source_that_is_not_named_stops_an_apply_whatever_is_set
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1325,7 +1325,7 @@
+     let seen = sources(asked).inspect_err(|why| {
+         term::fail(&format!(
+             "{so}: whether mise would deploy copies of private files cannot be told: {why}. Repair that and run this again: \
+-             `mise dot status --json` has to name each source, and ws to look through it. (WS_NO_BACKUP=1 does not change that.)"
++             `mise dot status --json` has to name each source, and ws to look through it."
+         ));
+     });
+     seen.map_or(true, |seen| discloses(&seen, so))

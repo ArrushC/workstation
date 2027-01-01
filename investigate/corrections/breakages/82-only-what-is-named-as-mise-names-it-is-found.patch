@@ -1,12 +1,12 @@
 # noticed-by: interrupted_index an_edit_that_applies_deploys_no_copy_of_a_private_file
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1331,7 +1331,7 @@
+@@ -1344,7 +1344,7 @@
      // (What is relative mise takes from where it is started for: the home.)
      let full = |text: &str| home.join(model::expand(text, &home));
      let named = |file: &Value, at: &str| file[at].as_str().filter(|it| !it.is_empty()).map(full);
 -    let asked: Vec<_> = asked.iter().map(|arg| Some(full(arg))).collect();
 +    let asked: Vec<_> = asked.iter().map(|arg| Some(PathBuf::from(arg))).collect();
      let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
-     let says = |why: &String| term::warn(&format!("mise may deploy private files unseen ({why})"));
-     let doc = model::status().inspect_err(says).unwrap_or_default();
+     let doc = model::status()?;
+     let files = doc["files"].as_array().ok_or("mise lists no files")?;

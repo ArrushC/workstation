@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index a_source_is_the_one_that_the_check_goes_by
+# noticed-by: baseline an_incomplete_or_malformed_status_entry_stops_the_apply
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1354,7 +1354,7 @@
+     let is_any = files.len() < asked.len();
+     files.extend(rest.into_iter().filter(|_| is_any));
+     // (The one that the check itself goes by.)
+-    let first = |it: &Value| named(&it["origin"], "source").or_else(|| named(it, "source"));
++    let first = |it: &Value| named(&it["origin"], "source");
+     let source = |it| first(it).ok_or_else(|| format!("mise names no source for {}", it["target"]));
+     let mut left: Vec<_> = files.into_iter().map(source).collect::<Result<_, _>>()?;
+     left.extend(is_any.then(|| repo.clone()));

@@ -1,0 +1,20 @@
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
+# noticed-by: interrupted_index one_source_that_is_not_named_stops_an_apply_whatever_is_set
+# noticed-by: interrupted_index a_source_that_is_not_there_stops_an_apply_whatever_is_set
+# noticed-by: interrupted_index a_directory_that_cannot_be_listed_is_no_empty_one
+# noticed-by: interrupted_index an_edit_that_applies_is_not_started_where_mise_gives_no_answer
+# noticed-by: lib dotfiles::apply::tests::a_listing_that_ends_early_is_no_listing
+# noticed-by: baseline the_override_goes_ahead_without_a_backup_and_never_without_an_inventory
+# noticed-by: baseline an_incomplete_or_malformed_status_entry_stops_the_apply
+# noticed-by: apply a_status_that_fails_stops_and_the_override_is_for_other_failures
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1328,7 +1328,7 @@
+              `mise dot status --json` has to name each source, and ws to look through it. (WS_NO_BACKUP=1 does not change that.)"
+         ));
+     });
+-    seen.map_or(true, |seen| discloses(&seen, so))
++    seen.map_or(false, |seen| discloses(&seen, so))
+ }
+ 
+ /// What `discloses` goes by then: all that lies in the sources of the entries that are `asked` for (none: of every one),

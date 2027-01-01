@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_source_that_is_away_when_it_is_looked_at_is_no_empty_one
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -930,7 +930,7 @@
+ fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>> {
+     let mut rels: BTreeSet<String> = BTreeSet::new();
+     // (One that is not there now, though mise does not call it missing, is not an empty one.)
+-    if entry.state != "source_missing" || entry.source.is_dir() {
++    if entry.source.is_dir() {
+         walk(entry, &entry.source, "", &mut rels)?;
+     }
+     right_kind(&entry.path, true, home)?;

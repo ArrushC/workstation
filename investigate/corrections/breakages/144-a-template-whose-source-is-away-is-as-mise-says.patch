@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_template_that_is_away_when_it_is_looked_at_is_not_applied_unseen
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -905,7 +905,7 @@
+     ];
+     if entry.state == "source_missing" {
+         return Ok(item);
+-    } else if source.is_none() && (entry.state != "applied" || item.live_data.is_some()) {
++    } else if !entry.template() && source.is_none() && (entry.state != "applied" || item.live_data.is_some()) {
+         // (As in `dir_items`: what nobody could look at is not what the repo has no more. Where mise had called both
+         // sides the same, and neither is there by now, it is.)
+         bail!("{} is not there", entry.source.display());

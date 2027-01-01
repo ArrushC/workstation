@@ -4,7 +4,7 @@
 @@ -31,7 +31,7 @@
      let fails = |why| term::fail(&format!("{so}: {why} Leave it out, or --apply."));
      let refused = || flags.iter().find_map(why_not).map(fails).is_some();
-     let discloses = || reconcile::discloses(&reconcile::sources(&asked), so);
+     let discloses = || reconcile::may_disclose(&asked, so);
 -    if changes && (store::refuses(so) || flags.iter().any(applies) && (refused() || discloses())) {
 +    if changes && (store::refuses(so) || flags.iter().any(applies) && (false && refused() || discloses())) {
          return ExitCode::FAILURE;

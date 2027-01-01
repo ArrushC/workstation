@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index a_source_that_is_not_there_stops_an_apply_whatever_is_set
+# noticed-by: interrupted_index a_directory_that_cannot_be_listed_is_no_empty_one
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1361,7 +1361,7 @@
+     let mut seen = Vec::new();
+     while let Some(path) = left.pop() {
+         let says = |error| format!("{}: {error}", path.display());
+-        let is = path.metadata().map_err(says)?;
++        let Ok(is) = path.metadata() else { continue };
+         if is.is_dir() {
+             // (No link in there but to a file: mise copies no other. Nor what git's LFS has of the checkout or a
+             // submodule: those files have the digest of what they hold for a name, too. And a file of another kind is

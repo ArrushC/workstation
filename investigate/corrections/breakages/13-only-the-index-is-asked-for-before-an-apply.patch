@@ -2,8 +2,8 @@
 # noticed-by: interrupted_index what_is_saved_during_the_last_check_stays_whatever_is_set
 --- a/crates/ws/src/dotfiles/apply.rs
 +++ b/crates/ws/src/dotfiles/apply.rs
-@@ -399,7 +399,7 @@
-     if store::refuses("nothing applied") || reconcile::discloses(deployed, "nothing applied") {
+@@ -401,7 +401,7 @@
+     if store::refuses("nothing applied") || reconcile::discloses(seen, "nothing applied") {
          return Decision::Stop;
      }
 -    if let Some((path, _)) = seen.iter().find(|it| !fs::is_as_seen(it)) {

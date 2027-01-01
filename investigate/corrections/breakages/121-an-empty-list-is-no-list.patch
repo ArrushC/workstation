@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index what_is_known_to_be_empty_stops_nothing
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1347,7 +1347,7 @@
+     let asked: Vec<_> = asked.iter().map(|arg| Some(full(arg))).collect();
+     let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+     let doc = model::status()?;
+-    let files = doc["files"].as_array().ok_or("mise lists no files")?;
++    let files = doc["files"].as_array().filter(|it| !it.is_empty()).ok_or("mise lists no files")?;
+     let others = ["symlink", "symlink-each", "track", "absent"];
+     let copied = |it: &&Value| !others.contains(&it["mode"].as_str().unwrap_or_default());
+     let (mut files, rest): (Vec<_>, Vec<_>) = files.iter().filter(copied).partition(is_asked);

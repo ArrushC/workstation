@@ -1,0 +1,11 @@
+# noticed-by: interrupted_index why_the_check_could_not_run_is_said_beside_what_else_stops_an_apply
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -414,7 +414,6 @@
+ fn couldnt_run(why: &str, no_backup: bool) -> Decision {
+     let why = format!("the local-edit check couldn't run ({why})");
+     if reconcile::may_disclose(&[], "nothing applied") {
+-        err(&format!("wsa: nothing applied: {why}"));
+     } else if no_backup {
+         warn(&format!(
+             "wsa: {why}. WS_NO_BACKUP=1 is set, so it may go on without: a local edit it overwrites may not be recoverable."

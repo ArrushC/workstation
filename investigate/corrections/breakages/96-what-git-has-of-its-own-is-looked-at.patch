@@ -1,12 +1,12 @@
 # noticed-by: interrupted_index what_git_has_of_its_own_stops_nothing
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1347,7 +1347,7 @@
-             // (No directory that is linked in there, which mise does not copy, and no file of another kind. Nor what
-             // git's LFS has of the checkout or a submodule: those files have the digest of what they hold for a name, too.)
-             let (all, git) = (all.flatten().map(|it| it.path()), repo.join(".git"));
+@@ -1368,7 +1368,7 @@
+             // passed over below.)
+             let all = fs::entries(&path).map_err(says)?;
+             let (all, git) = (all.iter().map(|it| it.path()), repo.join(".git"));
 -            let is_lfs = |it: &PathBuf| it.starts_with(&git) && it.ends_with("lfs");
 +            let is_lfs = |_: &PathBuf| false;
-             left.extend(all.filter(|it| !(is_lfs(it) || it.is_dir() && it.is_symlink())));
-         } else if path.is_file() {
+             left.extend(all.filter(|it| !(is_lfs(it) || it.is_symlink() && !it.is_file())));
+         } else if is.is_file() {
              let is = fs::fingerprint(&path, fs::read_bytes(&path).unwrap_or_default().as_deref());

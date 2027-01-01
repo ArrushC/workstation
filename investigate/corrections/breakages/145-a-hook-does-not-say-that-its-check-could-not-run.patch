@@ -1,0 +1,12 @@
+# noticed-by: baseline a_check_that_cant_run_stops_the_apply
+--- a/crates/ws/src/dotfiles/hook.rs
++++ b/crates/ws/src/dotfiles/hook.rs
+@@ -210,7 +210,7 @@
+     match (checked, set) {
+         (Ok(found), _) if found.discloses => STOP_APPLY,
+         (Ok(_), _) if is_backed_up => 0,
+-        (Err(why), _) if reconcile::may_disclose(&[], &format!("{UNKNOWN} ({why})")) => STOP_APPLY,
++        (Err(why), _) if reconcile::may_disclose(&[], &format!("{STOPPED} ({why})")) => STOP_APPLY,
+         (Err(why), Some(set)) => {
+             term::warn(&format!(
+                 "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \

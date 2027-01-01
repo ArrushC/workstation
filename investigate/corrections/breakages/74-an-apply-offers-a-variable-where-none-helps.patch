@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
+# noticed-by: interrupted_index no_variable_lets_private_files_out_where_the_check_cannot_run
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -413,7 +413,7 @@
+ /// deploy is looked at first.
+ fn couldnt_run(why: &str, no_backup: bool) -> Decision {
+     let why = format!("the local-edit check couldn't run ({why})");
+-    if reconcile::may_disclose(&[], "nothing applied") {
++    if no_backup && reconcile::may_disclose(&[], "nothing applied") {
+         err(&format!("wsa: nothing applied: {why}"));
+     } else if no_backup {
+         warn(&format!(

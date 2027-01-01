@@ -1,14 +1,14 @@
 # noticed-by: interrupted_index no_variable_lets_private_files_out_where_the_check_cannot_run
-# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
-# noticed-by: interrupted_index a_source_outside_the_checkout_is_looked_at_where_mise_names_it
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
+# noticed-by: interrupted_index a_source_outside_the_checkout_is_looked_at_or_nothing_is_applied
 --- a/crates/ws/src/dotfiles/apply.rs
 +++ b/crates/ws/src/dotfiles/apply.rs
 @@ -413,7 +413,7 @@
-             "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so it may go on without: a local \
-              edit it overwrites may not be recoverable, and private files from outside the checkout be deployed."
-         ));
--        return last_look(false, [&reconcile::sources(&[]), &[]]);
-+        return last_look(false, [&[], &[]]);
-     }
-     err(&format!(
-         "wsa: nothing applied: the local-edit check couldn't run ({why}). Without it, a local edit the apply \
+ /// deploy is looked at first.
+ fn couldnt_run(why: &str, no_backup: bool) -> Decision {
+     let why = format!("the local-edit check couldn't run ({why})");
+-    if reconcile::may_disclose(&[], "nothing applied") {
++    if false {
+         err(&format!("wsa: nothing applied: {why}"));
+     } else if no_backup {
+         warn(&format!(

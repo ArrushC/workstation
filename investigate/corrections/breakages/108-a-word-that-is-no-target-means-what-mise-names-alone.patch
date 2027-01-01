@@ -1,12 +1,11 @@
 # noticed-by: interrupted_index a_word_that_mise_does_not_know_means_all_of_the_checkout
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1340,7 +1340,7 @@
-     let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
-     let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
-     let more = left.len() < asked.len().max(1);
--    left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
-+    left.extend(files().map(source).filter(|_| more));
+@@ -1357,7 +1357,6 @@
+     let first = |it: &Value| named(&it["origin"], "source").or_else(|| named(it, "source"));
+     let source = |it| first(it).ok_or_else(|| format!("mise names no source for {}", it["target"]));
+     let mut left: Vec<_> = files.into_iter().map(source).collect::<Result<_, _>>()?;
+-    left.extend(is_any.then(|| repo.clone()));
      let mut seen = Vec::new();
-     while let Some(path) = left.pop_last() {
-         if let Ok(all) = std::fs::read_dir(&path) {
+     while let Some(path) = left.pop() {
+         let says = |error| format!("{}: {error}", path.display());

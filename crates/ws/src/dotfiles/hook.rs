@@ -13,15 +13,16 @@
 //! itself without a Python before the tools phase; this program is installed before then.)
 //! `WS_NO_BACKUP=1` is the way past, for recovery: the apply goes ahead, with a warning.
 //! `WS_BACKED_UP=1` is the word of a caller that took the copies itself: none is taken here.
+//! Each is about backups and about nothing else.
 //!
 //! Neither variable is the way past these, and `snapshot` stops the apply then:
 //! - an interrupted replacement of the index, or a home that is not known or whose path is not UTF-8
 //!   (`store::refuses`; `record` records nothing then);
 //! - copies of private files that mise would deploy (`reconcile::discloses`): then nothing is backed
 //!   up either. For that the check is made also where a caller took the copies. Where it cannot be
-//!   made, they are looked for all the same before a variable lets the apply go ahead: in the sources
-//!   that mise names, or in all of the checkout where it names none (`reconcile::sources`). A source
-//!   outside the checkout that mise does not name is not found, and that is said.
+//!   made, they are looked for all the same in the sources that mise names (`reconcile::may_disclose`);
+//! - and where that cannot be done either: mise gives no answer or leaves a source out, or one is not
+//!   there or cannot be looked through to its end. No way past is named then, as there is none.
 //!
 //! The exit status is decided before anything is printed, and printing never changes it: a
 //! message that cannot be written (a full disk, which is also a likely reason for a backup to
@@ -44,6 +45,8 @@ use crate::workspace::registry;
 pub const STOP_APPLY: u8 = 3;
 /// and what is said then, where no variable changes that.
 const STOPPED: &str = "PRE-APPLY CHECK FAILED, and the apply is stopped";
+/// What is said where the check couldn't run, whether or not a variable helps then.
+const UNKNOWN: &str = "PRE-APPLY CHECK FAILED: the check couldn't run. The apply is stopped";
 
 fn env_is_1(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| value == "1")
@@ -207,19 +210,18 @@ fn snapshot(refusal: Option<String>) -> u8 {
     match (checked, set) {
         (Ok(found), _) if found.discloses => STOP_APPLY,
         (Ok(_), _) if is_backed_up => 0,
-        (Err(_), Some(_)) if reconcile::discloses(&reconcile::sources(&[]), STOPPED) => STOP_APPLY,
+        (Err(why), _) if reconcile::may_disclose(&[], &format!("{UNKNOWN} ({why})")) => STOP_APPLY,
         (Err(why), Some(set)) => {
             term::warn(&format!(
                 "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \
-                 here: a local edit that nothing else has may be lost, and private files from outside the checkout deployed."
+                 here: a local edit that nothing else has may be lost."
             ));
             0
         }
         (Err(why), None) => {
             term::fail(&format!(
-                "PRE-APPLY CHECK FAILED: the check couldn't run: {why}. The apply is stopped: without the \
-                 check, a local edit it overwrites would have no backup. Fix what stopped the check and run \
-                 it again; to apply without a backup, set WS_NO_BACKUP=1 for that run."
+                "{UNKNOWN}: {why}. Without the check, a local edit it overwrites would have no backup. Fix what stopped \
+                 the check and run it again; to apply without a backup, set WS_NO_BACKUP=1 for that run."
             ));
             STOP_APPLY
         }

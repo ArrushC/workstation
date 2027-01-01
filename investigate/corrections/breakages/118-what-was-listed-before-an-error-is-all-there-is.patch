@@ -1,0 +1,12 @@
+# noticed-by: lib dotfiles::apply::tests::a_listing_that_ends_early_is_no_listing
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1366,7 +1366,7 @@
+             // (No link in there but to a file: mise copies no other. Nor what git's LFS has of the checkout or a
+             // submodule: those files have the digest of what they hold for a name, too. And a file of another kind is
+             // passed over below.)
+-            let all = fs::entries(&path).map_err(says)?;
++            let all: Vec<_> = std::fs::read_dir(&path).map_err(says)?.flatten().collect();
+             let (all, git) = (all.iter().map(|it| it.path()), repo.join(".git"));
+             let is_lfs = |it: &PathBuf| it.starts_with(&git) && it.ends_with("lfs");
+             left.extend(all.filter(|it| !(is_lfs(it) || it.is_symlink() && !it.is_file())));

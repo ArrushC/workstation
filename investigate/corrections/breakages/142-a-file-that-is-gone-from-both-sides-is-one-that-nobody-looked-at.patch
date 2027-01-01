@@ -1,0 +1,13 @@
+# noticed-by: lib dotfiles::model::tests::record_forgets_entries_no_longer_declared_and_files_gone_from_both_sides
+# noticed-by: lib dotfiles::model::tests::the_pinned_mises_own_status_is_accepted
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -905,7 +905,7 @@
+     ];
+     if entry.state == "source_missing" {
+         return Ok(item);
+-    } else if source.is_none() && (entry.state != "applied" || item.live_data.is_some()) {
++    } else if source.is_none() {
+         // (As in `dir_items`: what nobody could look at is not what the repo has no more. Where mise had called both
+         // sides the same, and neither is there by now, it is.)
+         bail!("{} is not there", entry.source.display());

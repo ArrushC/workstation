@@ -1319,13 +1319,26 @@ pub(crate) fn discloses(seen: &[(PathBuf, fs::Fingerprint)], so: &str) -> bool {
     true
 }
 
-/// What `discloses` goes by where the check could not run or is not made: all that lies in the sources of the entries
-/// that are `asked` for (none: of every one), whatever ws makes of the rest. Where mise does not say what those are, or
-/// one of the words is the target of none (another spelling, a file that is not managed yet, the value of an option), it
-/// may be any of those that mise names, and every file in the checkout. One elsewhere, that mise does not name, is not
-/// found, and where it gives no answer that is said; nor is one that only a linked directory in the checkout leads to.
-/// An entry that makes links deploys no copies, here as in the check itself.
-pub(crate) fn sources(asked: &[String]) -> Vec<(PathBuf, fs::Fingerprint)> {
+/// Whether mise would deploy a copy of a private file, where the check could not run or is not made. Where nobody can
+/// tell, it may. Either is said, with what does not happen then (`so`).
+pub(crate) fn may_disclose(asked: &[String], so: &str) -> bool {
+    let seen = sources(asked).inspect_err(|why| {
+        term::fail(&format!(
+            "{so}: whether mise would deploy copies of private files cannot be told: {why}. Repair that and run this again: \
+             `mise dot status --json` has to name each source, and ws to look through it. (WS_NO_BACKUP=1 does not change that.)"
+        ));
+    });
+    seen.map_or(true, |seen| discloses(&seen, so))
+}
+
+/// What `discloses` goes by then: all that lies in the sources of the entries that are `asked` for (none: of every one),
+/// whatever ws makes of the rest. Where one of the words is the target of none (another spelling, a file that is not
+/// managed yet, the value of an option), it may be any of those that mise names, and every file in the checkout.
+///
+/// All of it, or why not: what mise does not say, what is not there and what cannot be listed to its end is never taken
+/// for nothing. A file that cannot be read is known by its name (mise cannot read it either). An entry that makes links
+/// deploys no copies, here as in the check itself, and mise names no source for what it only tracks or removes.
+fn sources(asked: &[String]) -> Result<Vec<(PathBuf, fs::Fingerprint)>, String> {
     let home = paths::home().unwrap_or_default();
     let repo = paths::repo().unwrap_or_default();
     // (What is relative mise takes from where it is started for: the home.)
@@ -1333,28 +1346,36 @@ pub(crate) fn sources(asked: &[String]) -> Vec<(PathBuf, fs::Fingerprint)> {
     let named = |file: &Value, at: &str| file[at].as_str().filter(|it| !it.is_empty()).map(full);
     let asked: Vec<_> = asked.iter().map(|arg| Some(full(arg))).collect();
     let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
-    let says = |why: &String| term::warn(&format!("mise may deploy private files unseen ({why})"));
-    let doc = model::status().inspect_err(says).unwrap_or_default();
-    let copied = |it: &&Value| !matches!(it["mode"].as_str(), Some("symlink" | "symlink-each"));
-    let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
-    let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
-    let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
-    let more = left.len() < asked.len().max(1);
-    left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
+    let doc = model::status()?;
+    let files = doc["files"].as_array().ok_or("mise lists no files")?;
+    let others = ["symlink", "symlink-each", "track", "absent"];
+    let copied = |it: &&Value| !others.contains(&it["mode"].as_str().unwrap_or_default());
+    let (mut files, rest): (Vec<_>, Vec<_>) = files.iter().filter(copied).partition(is_asked);
+    let is_any = files.len() < asked.len();
+    files.extend(rest.into_iter().filter(|_| is_any));
+    // (The one that the check itself goes by.)
+    let first = |it: &Value| named(&it["origin"], "source").or_else(|| named(it, "source"));
+    let source = |it| first(it).ok_or_else(|| format!("mise names no source for {}", it["target"]));
+    let mut left: Vec<_> = files.into_iter().map(source).collect::<Result<_, _>>()?;
+    left.extend(is_any.then(|| repo.clone()));
     let mut seen = Vec::new();
-    while let Some(path) = left.pop_last() {
-        if let Ok(all) = std::fs::read_dir(&path) {
-            // (No directory that is linked in there, which mise does not copy, and no file of another kind. Nor what
-            // git's LFS has of the checkout or a submodule: those files have the digest of what they hold for a name, too.)
-            let (all, git) = (all.flatten().map(|it| it.path()), repo.join(".git"));
+    while let Some(path) = left.pop() {
+        let says = |error| format!("{}: {error}", path.display());
+        let is = path.metadata().map_err(says)?;
+        if is.is_dir() {
+            // (No link in there but to a file: mise copies no other. Nor what git's LFS has of the checkout or a
+            // submodule: those files have the digest of what they hold for a name, too. And a file of another kind is
+            // passed over below.)
+            let all = fs::entries(&path).map_err(says)?;
+            let (all, git) = (all.iter().map(|it| it.path()), repo.join(".git"));
             let is_lfs = |it: &PathBuf| it.starts_with(&git) && it.ends_with("lfs");
-            left.extend(all.filter(|it| !(is_lfs(it) || it.is_dir() && it.is_symlink())));
-        } else if path.is_file() {
+            left.extend(all.filter(|it| !(is_lfs(it) || it.is_symlink() && !it.is_file())));
+        } else if is.is_file() {
             let is = fs::fingerprint(&path, fs::read_bytes(&path).unwrap_or_default().as_deref());
             seen.extend([(PathBuf::new(), None), (path, is)]);
         }
     }
-    seen
+    Ok(seen)
 }
 
 /// What mise manages now, where copies may be kept in the store; or why that is not so, or cannot be told. It is asked

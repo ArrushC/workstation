@@ -1,13 +1,13 @@
 # noticed-by: interrupted_index no_variable_lets_private_files_out_where_the_check_cannot_run
-# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
-# noticed-by: interrupted_index a_source_outside_the_checkout_is_looked_at_where_mise_names_it
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
+# noticed-by: interrupted_index a_source_outside_the_checkout_is_looked_at_or_nothing_is_applied
 --- a/crates/ws/src/dotfiles/hook.rs
 +++ b/crates/ws/src/dotfiles/hook.rs
-@@ -207,7 +207,6 @@
+@@ -210,7 +210,6 @@
      match (checked, set) {
          (Ok(found), _) if found.discloses => STOP_APPLY,
          (Ok(_), _) if is_backed_up => 0,
--        (Err(_), Some(_)) if reconcile::discloses(&reconcile::sources(&[]), STOPPED) => STOP_APPLY,
+-        (Err(why), _) if reconcile::may_disclose(&[], &format!("{UNKNOWN} ({why})")) => STOP_APPLY,
          (Err(why), Some(set)) => {
              term::warn(&format!(
                  "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \

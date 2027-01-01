@@ -1,12 +1,13 @@
-# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_nothing_is_applied
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1339,8 +1339,6 @@
-     let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
-     let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
-     let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
--    let more = left.len() < asked.len().max(1);
--    left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
-     let mut seen = Vec::new();
-     while let Some(path) = left.pop_last() {
-         if let Ok(all) = std::fs::read_dir(&path) {
+@@ -1347,7 +1347,8 @@
+     let asked: Vec<_> = asked.iter().map(|arg| Some(full(arg))).collect();
+     let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+     let doc = model::status()?;
+-    let files = doc["files"].as_array().ok_or("mise lists no files")?;
++    let none = Vec::new();
++    let files = doc["files"].as_array().unwrap_or(&none);
+     let others = ["symlink", "symlink-each", "track", "absent"];
+     let copied = |it: &&Value| !others.contains(&it["mode"].as_str().unwrap_or_default());
+     let (mut files, rest): (Vec<_>, Vec<_>) = files.iter().filter(copied).partition(is_asked);

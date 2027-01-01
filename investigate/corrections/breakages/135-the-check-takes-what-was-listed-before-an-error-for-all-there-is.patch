@@ -1,0 +1,12 @@
+# noticed-by: lib dotfiles::model::tests::a_source_that_is_not_listed_to_its_end_is_an_error
+--- a/crates/ws/src/dotfiles/model.rs
++++ b/crates/ws/src/dotfiles/model.rs
+@@ -996,7 +996,7 @@
+ /// The files under `dir`, as `/`-separated paths from the entry's source. A directory whose
+ /// name is excluded is not entered; a symbolic link to a directory is not followed.
+ fn walk(entry: &Entry, dir: &Path, rel_dir: &str, rels: &mut BTreeSet<String>) -> Result<()> {
+-    for found in fs::entries(dir).with_context(|| format!("can't list {}", dir.display()))? {
++    for found in std::fs::read_dir(dir)?.flatten() {
+         let Some(name) = found.file_name().to_str().map(str::to_string) else {
+             bail!(
+                 "{} has a name that is not valid UTF-8, so it cannot be given a baseline",

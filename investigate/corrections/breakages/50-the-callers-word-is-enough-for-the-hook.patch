@@ -1,8 +1,8 @@
 # noticed-by: interrupted_index copies_of_private_files_that_an_older_ws_left_are_not_deployed
-# noticed-by: interrupted_index where_nobody_can_look_for_private_files_that_is_said
+# noticed-by: interrupted_index where_the_check_cannot_run_the_variable_that_lets_an_apply_go_on_is_named
 --- a/crates/ws/src/dotfiles/hook.rs
 +++ b/crates/ws/src/dotfiles/hook.rs
-@@ -196,6 +196,9 @@
+@@ -198,6 +198,9 @@
      // promise, whatever this binary can or cannot check: nothing is judged or backed up here. (What
      // the apply would disclose is no part of that promise.)
      let is_backed_up = env_is_1("WS_BACKED_UP");

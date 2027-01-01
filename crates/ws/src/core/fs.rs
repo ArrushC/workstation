@@ -885,8 +885,8 @@ pub(crate) mod cut_short {
     /// looked at yet), "unread" (a file could not be read to compare it), "refused" (Windows
     /// refused a rename, which is tried again), "its place" (where a new file goes is worked out),
     /// "to be renamed", "has its name" (or was not renamed),
-    /// "to be looked at" (right after that), "waited for" (it is not found, and waited for), "to be changed" (a
-    /// reconcile has looked at everything, and writes next).
+    /// "to be looked at" (right after that), "waited for" (it is not found, and waited for) and "missed" (the same, for
+    /// what has hidden it), "to be changed" (a reconcile has looked at everything, and writes next).
     pub(crate) fn at(point: &'static str, what: impl FnOnce() + 'static) {
         AT.with_borrow_mut(|all| all.push((point, Box::new(what))));
     }
@@ -904,6 +904,7 @@ pub(crate) mod cut_short {
     pub(crate) fn waited() {
         WAITED.set(WAITED.get() + 1);
         reached("waited for");
+        reached("missed");
     }
 
     /// Do `what` once, right after the next temporary file is whole.
@@ -1350,16 +1351,20 @@ mod tests {
     }
 
     /// The next file that gets the name `to` is not found there, though its rename was done: it is out of the way
-    /// (at "away"). `then` is given both paths `after` so many milliseconds, by something that is not this thread.
+    /// (at "away"). `then` is given both paths `after` so many milliseconds, by something that is not this thread. They
+    /// are counted from when the file is missed for the first time: a disk can take longer than that to write down the
+    /// rename, and the file would be back before anybody looks.
     #[cfg(unix)]
     fn hide(to: &Path, after: u64, then: impl FnOnce(&Path, &Path) + Send + 'static) {
         let (to, away) = (to.to_path_buf(), to.with_file_name("away"));
         cut_short::WAITED.set(0);
         cut_short::at("has its name", move || {
             std::fs::rename(&to, &away).unwrap();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(after));
-                then(&away, &to);
+            cut_short::at("missed", move || {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(after));
+                    then(&away, &to);
+                });
             });
         });
     }

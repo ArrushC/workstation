@@ -1,0 +1,14 @@
+# noticed-by: interrupted_index where_the_check_cannot_run_the_variable_that_lets_an_apply_go_on_is_named
+# noticed-by: interrupted_index what_is_known_to_be_empty_stops_nothing
+# noticed-by: apply a_status_that_fails_stops_and_the_override_is_for_other_failures
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -416,7 +416,7 @@
+     if reconcile::may_disclose(&[], "nothing applied") {
+         err(&format!("wsa: nothing applied: {why}"));
+     } else if no_backup {
+-        warn(&format!(
++        let _ = (&format!(
+             "wsa: {why}. WS_NO_BACKUP=1 is set, so it may go on without: a local edit it overwrites may not be recoverable."
+         ));
+         return last_look(false, &[]);
