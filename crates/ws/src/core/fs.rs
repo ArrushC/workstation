@@ -1545,7 +1545,7 @@ mod tests {
             let said = ended.unwrap_err().to_string();
             assert_eq!(cut_short::WAITED.get(), 0, "{how}: {said}");
             assert!(took.as_millis() < 900, "{how}: {took:?}");
-            assert!(said.contains("it can still come up"), "{how}: {said}");
+            assert!(said.contains("it may only be hidden"), "{how}: {said}");
             if how == "no room at first" {
                 assert_eq!(left.len(), 1, "{said}");
                 assert_eq!(std::fs::read(&left[0]).unwrap(), b"ours");
@@ -1562,8 +1562,8 @@ mod tests {
         }
     }
 
-    /// Where another file has the name by then, the copy of what was written stays, and that is said, with its name. Run in
-    /// a process of its own: what it says is read.
+    /// Where another file has the name by then, the copy of what was written stays, and that is said, with its name; and
+    /// of one that somebody has removed meanwhile nothing is said. Run in a process of its own: what it says is read.
     #[cfg(unix)]
     #[test]
     fn a_copy_that_stays_is_named() {
@@ -1572,24 +1572,138 @@ mod tests {
             hide(&to, 200, |_, to| std::fs::write(to, b"theirs").unwrap());
             return atomic_write(&to, b"ours", None).unwrap();
         }
-        let dir = scratch("named");
-        let to = dir.join("index");
-        std::fs::write(&to, b"before").unwrap();
-        let ended = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
-            .env("WS_TEST_STAYS", &to)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&ended.stderr);
-        assert!(ended.status.success(), "{said}");
-        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
-        let left = left_beside(&to).unwrap();
-        assert_eq!(left.len(), 1, "{said}");
-        assert_eq!(std::fs::read(&left[0]).unwrap(), b"ours");
-        let is_named = said.contains(&left[0].display().to_string());
-        assert!(is_named && said.contains("is kept"), "{said}");
-        std::fs::remove_dir_all(&dir).unwrap();
+        if let Some(to) = std::env::var_os("WS_TEST_REMOVED").map(PathBuf::from) {
+            hide(&to, 0, |_, _| ());
+            let at = to.clone();
+            cut_short::at("waited for", move || {
+                for copy in left_beside(&at).unwrap() {
+                    std::fs::remove_file(copy).unwrap();
+                }
+                std::fs::write(at, b"theirs").unwrap();
+            });
+            return atomic_write(&to, b"ours", None).unwrap();
+        }
+        for (variable, how_many) in [("WS_TEST_STAYS", 1), ("WS_TEST_REMOVED", 0)] {
+            let dir = scratch("named");
+            let to = dir.join("index");
+            std::fs::write(&to, b"before").unwrap();
+            let ended = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
+                .env(variable, &to)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&ended.stderr);
+            assert!(ended.status.success(), "{said}");
+            assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+            let left = left_beside(&to).unwrap();
+            assert_eq!(left.len(), how_many, "{said}");
+            for copy in &left {
+                assert_eq!(std::fs::read(copy).unwrap(), b"ours");
+                assert!(said.contains(&copy.display().to_string()), "{said}");
+            }
+            assert_eq!(said.contains("is kept"), how_many == 1, "{said}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Somebody removes the copy while the file is waited for, or changes it. From then on nothing else has what was
+    /// written, as far as this process can tell: it stops waiting, makes another one, and names that.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_goes_while_it_is_waited_for_is_made_again() {
+        for how in ["removed", "changed"] {
+            let dir = scratch(&format!("copy-{how}"));
+            let to = dir.join("index");
+            std::fs::write(&to, b"before").unwrap();
+            hide(&to, 0, |_, _| ());
+            let at = to.clone();
+            cut_short::at("waited for", move || {
+                let copy = left_beside(&at).unwrap().remove(0);
+                match how {
+                    "removed" => std::fs::remove_file(copy).unwrap(),
+                    _ => std::fs::write(copy, b"o").unwrap(),
+                }
+            });
+            let said = atomic_write(&to, b"ours", None).unwrap_err().to_string();
+            assert_eq!(cut_short::WAITED.get(), 1, "{how}: {said}");
+            let left = left_beside(&to).unwrap();
+            let is_ours = |path: &&PathBuf| std::fs::read(path).unwrap() == b"ours";
+            let ours: Vec<_> = left.iter().filter(is_ours).collect();
+            assert_eq!(ours.len(), 1, "{how}: {left:?}: {said}");
+            let kept = format!("kept: {}", ours[0].display());
+            assert!(said.contains(&kept), "{how}: {said}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Entry `n` is added to the workspace registry or the baseline index in `root`.
+    #[cfg(unix)]
+    fn add_entry(what: &str, root: &Path, n: usize) -> Result<(), String> {
+        use crate::workspace::registry;
+        if what == "registry" {
+            let check = |_: Option<&registry::Registry>| Ok(());
+            let (file, key) = (root.join("workspaces.json"), format!("s{n}"));
+            let path = format!("/p/{n}");
+            registry::record_at(&file, &key, &path, "now", &check, &mut |_| {})
+        } else {
+            let mut store = crate::dotfiles::store::Store::open(root, "/h");
+            let content = format!("content {n}");
+            let is_taken = store.record(&format!("k{n}"), content.as_bytes(), "~/.k", "test");
+            let is_done = is_taken && store.save();
+            is_done.then_some(()).ok_or("not recorded".to_string())
+        }
+    }
+
+    /// The new registry, or the new index, is not found after its rename, and there is no room for a copy of it. Nothing
+    /// is waited for then, so the lock is free while the file is only hidden, and another `ws` may be waiting for it:
+    /// that one finds neither the file nor a whole copy. It begins no new one over what may come up again: something says
+    /// that there was one. Once it is there all is as it was to be, the contents that an index names included.
+    #[cfg(unix)]
+    #[test]
+    fn where_no_copy_can_be_made_nothing_is_begun_anew() {
+        for what in ["registry", "index"] {
+            let dir = scratch(&format!("no-copy-of-the-{what}"));
+            let (root, name) = what_is_written(what, &dir);
+            let to = root.join(name);
+            (0..4).for_each(|n| add_entry(what, &root, n).unwrap());
+            // (The content that the index names is written before it, and is not hidden.)
+            if what == "index" {
+                cut_short::at("has its name", || ());
+            }
+            let (at, by) = (to.clone(), root.clone());
+            cut_short::at("has its name", move || {
+                std::fs::rename(&at, by.join("away")).unwrap();
+                cut_short::fill_up(Some(&by));
+            });
+            cut_short::WAITED.set(0);
+            let ended = add_entry(what, &root, 4);
+            cut_short::fill_up(None);
+            assert!(ended.is_err() && is_gone(&to), "{what}: {ended:?}");
+            assert_eq!(cut_short::WAITED.get(), 0, "{what}");
+            let new = std::fs::read(root.join("away")).unwrap();
+            let ended = add_entry(what, &root, 5);
+            assert!(is_gone(&to), "{what}: another one was begun");
+            assert!(ended.is_err(), "{what}");
+            let left = left_beside(&to).unwrap();
+            let sizes: Vec<_> = left.iter().map(|it| it.metadata().unwrap().len()).collect();
+            assert_eq!(sizes, [0], "{what}: {left:?}");
+            // (It comes up after all.)
+            std::fs::rename(root.join("away"), &to).unwrap();
+            assert_eq!(std::fs::read(&to).unwrap(), new);
+            add_entry(what, &root, 5).unwrap();
+            let all = std::fs::read_to_string(&to).unwrap();
+            for n in 0..6 {
+                let key = format!("\"{}{n}\"", if what == "registry" { "s" } else { "k" });
+                assert!(all.contains(&key), "{what}: {key} is not in {all}");
+                if what == "index" {
+                    let store = crate::dotfiles::store::Store::open(&root, "/h");
+                    let content = format!("content {n}").into_bytes();
+                    assert_eq!(store.content(&format!("k{n}")), Some(content));
+                }
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     /// The workspace registry or the baseline index, with four entries of before, where a fifth is written: the new file
@@ -1745,7 +1859,13 @@ mod tests {
         let to = dir.join("index");
         cut_short::WAITED.set(0);
         for data in [b"one", b"two"] {
+            // (Nor is a second file made: that is for what is waited for alone.)
+            let is_second = std::rc::Rc::new(std::cell::Cell::new(false));
+            let second = is_second.clone();
+            cut_short::meanwhile(move || cut_short::meanwhile(move || second.set(true)));
             atomic_write(&to, data, None).unwrap();
+            cut_short::meanwhile(|| ());
+            assert!(!is_second.get());
             assert_eq!(std::fs::read(&to).unwrap(), data);
         }
         assert_eq!(cut_short::WAITED.get(), 0);

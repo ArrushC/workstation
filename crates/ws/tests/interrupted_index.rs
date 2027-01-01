@@ -4774,6 +4774,102 @@ fn a_source_outside_the_checkout_is_looked_at_where_mise_names_it() {
     goes_on_as_before(&place, "outside, and not named");
 }
 
+/// A file that cannot be read is no private copy, and nobody has read it before: where a variable lets an apply go on
+/// without the check, it goes on. It lies in the source of a directory, or anywhere in the checkout where mise does not
+/// say what it manages.
+#[test]
+fn a_file_that_cannot_be_read_stops_nothing_where_the_check_cannot_run() {
+    for at in ["dotfiles/d/closed", "notes/closed"] {
+        let place = agreed_with_a_directory(&format!("closed-{}", at.replace('/', "-")));
+        let world = &place.world;
+        #[cfg(unix)]
+        if left::reads_anything(&world.root) {
+            return;
+        }
+        if at.starts_with("notes") {
+            world.write("fake/status.json", "{");
+        }
+        world.write(&format!("home/.config/mise/{at}"), "x\n");
+        let _held = close_to_readers(&world.checkout().join(at));
+        std::fs::remove_file(world.home().join(".two")).unwrap();
+        std::fs::create_dir(world.home().join(".two")).unwrap();
+        goes_on_as_before(&place, at);
+    }
+}
+
+/// A stored content that is no longer just what was stored is private all the same: git may have changed its line ends as
+/// it put it in this checkout, or it was cut short. Its name and where it lies say what it is, whoever looks.
+#[test]
+fn a_stored_content_that_was_changed_is_known_where_it_lies() {
+    let mut wrong = Vec::new();
+    for (n, holds) in [&b"synthetic private content\r\n"[..], b"synth", b""]
+        .into_iter()
+        .enumerate()
+    {
+        let place = agreed_with_a_directory(&format!("changed-content-{n}"));
+        let source = place.world.checkout().join("dotfiles/d/ws");
+        let copy = private_copies(&source, &["blobs"]).remove(0);
+        std::fs::write(&copy, holds).unwrap();
+        for (args, code) in [
+            (&["baseline", "snapshot"][..], 3),
+            (&["apply"], 1),
+            (&["edit", "--apply", "~/d"], 1),
+        ] {
+            let ended = place.ws(args, &[]);
+            if ended.code != Some(code) || !names_path(&ended.err, &copy) {
+                wrong.push(format!("{args:?}, {n}: {ended:?}"));
+            }
+        }
+        if !place.changes_by_mise().is_empty() {
+            wrong.push(format!("{n}: {:?}", place.changes_by_mise()));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// mise knows an entry by other spellings of its target than `ws` does. Where a word is the target of none, any of the
+/// sources that mise names may be meant, one outside the checkout too.
+#[test]
+fn an_edit_that_applies_is_looked_at_however_the_target_is_spelled() {
+    let mut wrong = Vec::new();
+    let place = agreed_with_a_directory("spelled");
+    let outside = place.world.root.join("outside/d");
+    let copies = private_copies(&outside, &["backups"]);
+    directory_from(&place, &outside);
+    let home = place.home();
+    let dotted = format!("{home}/x/../d");
+    for target in ["~/d", "~/x/../d", &dotted, "~/D", "~/d/a"] {
+        for args in [
+            &["edit", "--apply", target][..],
+            &["edit", "--yes", "--apply", target],
+        ] {
+            let ended = place.ws(args, &[]);
+            if ended.code != Some(1) || !names_path(&ended.err, &copies[0]) {
+                wrong.push(format!("{args:?}: {ended:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+    assert!(place.changes_by_mise().is_empty());
+    let ended = place.ws(&["edit", "--apply", "~/.rc"], &[]);
+    assert!(ended.ok(), "{ended:?}");
+}
+
+/// A source that is a pipe itself is not read: nobody may ever write to it.
+#[cfg(unix)]
+#[test]
+fn a_source_that_is_a_pipe_is_not_waited_for() {
+    use std::os::unix::ffi::OsStrExt;
+    let place = agreed_with_a_directory("a-pipe");
+    let at = place.world.root.join("outside-pipe");
+    let pipe = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `pipe` is a terminated string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    directory_from(&place, &at);
+    let ended = place.ws(&["edit", "--apply", "~/d"], &[]);
+    assert!(ended.ok(), "{ended:?}");
+}
+
 /// `place`, where `~/d` has an edit and its source copies of private files, of which none is here; the copies.
 fn to_deploy(case: &str) -> (Place, Vec<PathBuf>) {
     let place = agreed_with_a_directory(case);
