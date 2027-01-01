@@ -8,6 +8,6 @@
          return Ok(item);
 -    } else if source.is_none() && (entry.state != "applied" || item.live_data.is_some()) {
 +    } else if source.is_none() {
-         // (As in `dir_items`: what nobody could look at is not what the repo has no more. Where mise had called both
-         // sides the same, and neither is there by now, it is.)
+         // (As in `dir_items`: what nobody could look at is not what the repo has no more. It counts as that where mise had
+         // called both sides the same and neither is there by now: nothing is lost by it.)
          bail!("{} is not there", entry.source.display());
