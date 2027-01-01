@@ -201,7 +201,7 @@ const TAKES_A_VALUE: &[&str] = &["--only", "--skip", "--jobs"];
 /// a dash (`-nC dir`), and reads a bare word as a subcommand (`status`, `unapply`, …),
 /// which is another command altogether. After `--` mise itself accepts nothing.
 pub(crate) fn refused_argument(args: &[OsString]) -> Option<String> {
-    const WHY: &str = "changes what mise applies, so wsa's check and backup would not be of what the apply writes.";
+    const WHY: &str = "changes what mise applies, so what ws looks at (and backs up) would not be what the apply writes.";
     let mut value_next = false;
     for arg in args {
         if std::mem::take(&mut value_next) {
@@ -213,17 +213,19 @@ pub(crate) fn refused_argument(args: &[OsString]) -> Option<String> {
         }
         if arg.starts_with("--") {
             let name = arg.split('=').next().unwrap_or_default();
-            if NOT_PASSED_ON.contains(&name) {
+            // (The old name of `--env`, which no help shows, and another source, which only `dot edit` takes.)
+            if NOT_PASSED_ON.contains(&name) || matches!(name, "--profile" | "--source") {
                 return Some(format!("{name} {WHY}"));
             }
             value_next = TAKES_A_VALUE.contains(&name) && !arg.contains('=');
         } else if arg.len() > 1 && arg.starts_with('-') {
-            // Short options sharing a dash. After `j` the rest is its value.
+            // Short options sharing a dash. After `j` (and `edit`'s `m`) the rest is its value.
             for (at, letter) in arg.char_indices().skip(1) {
                 match letter {
-                    'C' | 'E' => return Some(format!("-{letter} {WHY}")),
-                    'j' => {
-                        value_next = at + 1 == arg.len();
+                    'C' | 'E' | 'P' | 's' => return Some(format!("-{letter} {WHY}")),
+                    'j' | 'm' => {
+                        // (`bootstrap` has no `m`: what follows it there is looked at.)
+                        value_next = letter == 'j' && at + 1 == arg.len();
                         break;
                     }
                     _ => {}
@@ -318,7 +320,7 @@ fn decide(refusal: Option<String>) -> Decision {
     if found.risky.is_empty() {
         out(&format!("wsa: checked {}", found.checked));
         // The pre-dotfiles hook looks again as mise applies, and backs up what it finds.
-        return last_look(false, &found.seen);
+        return last_look(false, [&found.seen; 2]);
     }
     // (What would be disclosed is not shown, asked about or copied first.)
     if reconcile::discloses(&found.seen, "nothing applied") || !confirm(&found.risky, &home) {
@@ -370,14 +372,14 @@ fn decide(refusal: Option<String>) -> Decision {
             out(&format!(
                 "wsa: backed up {count} file(s) first: {dir}  (ws reconcile --backups)"
             ));
-            last_look(true, &last.seen)
+            last_look(true, [&last.seen; 2])
         }
         Err(problem) if no_backup => {
             warn(&format!(
                 "wsa: {problem} WS_NO_BACKUP=1 is set, so the apply goes ahead without that backup: what it \
                  overwrites may not be recoverable."
             ));
-            last_look(false, &fresh.seen)
+            last_look(false, [&fresh.seen; 2])
         }
         Err(problem) => {
             err(&format!(
@@ -390,18 +392,16 @@ fn decide(refusal: Option<String>) -> Decision {
 }
 
 /// Right before mise is started: nothing is applied while the baseline index is interrupted, where a copy
-/// of a private file would be deployed, or if a file is not as it was `seen` (none is given where the check
-/// could not run). Since the check read them it had templates rendered, and what a person saved then may be
-/// in no copy.
-fn last_look(backed_up: bool, seen: &[(PathBuf, fs::Fingerprint)]) -> Decision {
-    if store::refuses("nothing applied") || reconcile::discloses(seen, "nothing applied") {
+/// of a private file is among what would be `deployed`, or if a file is not as it was `seen` (none is given where
+/// the check could not run). Since the check read them it had templates rendered, and what a person saved then may
+/// be in no copy.
+fn last_look(backed_up: bool, [deployed, seen]: [&[(PathBuf, fs::Fingerprint)]; 2]) -> Decision {
+    if store::refuses("nothing applied") || reconcile::discloses(deployed, "nothing applied") {
         return Decision::Stop;
     }
     if let Some((path, _)) = seen.iter().find(|it| !fs::is_as_seen(it)) {
-        let (path, saved) = (path.display(), fs::SAVED);
-        err(&format!(
-            "wsa: nothing applied: {path}: {saved}. Run it again."
-        ));
+        let (at, why) = (path.display(), fs::SAVED);
+        err(&format!("wsa: nothing applied: {at}: {why}. Run it again."));
         return Decision::Stop;
     }
     Decision::Apply { backed_up }
@@ -413,7 +413,7 @@ fn couldnt_run(why: &str, no_backup: bool) -> Decision {
             "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so it may go on without: a local \
              edit it overwrites may not be recoverable, and private files from outside the checkout be deployed."
         ));
-        return last_look(false, &reconcile::sources(&[]));
+        return last_look(false, [&reconcile::sources(&[]), &[]]);
     }
     err(&format!(
         "wsa: nothing applied: the local-edit check couldn't run ({why}). Without it, a local edit the apply \

@@ -252,8 +252,8 @@ pub fn remove_seen(path: &Path, before: &Seen) -> io::Result<()> {
 /// Why a file stays that was to be replaced or removed.
 pub const SAVED: &str = "it was changed meanwhile, or whether it was cannot be told";
 
-/// What is said of a copy that stays although its file was replaced.
-const KEPT: &str = "what was written is not found at its place, so this copy of it is kept";
+/// What is said of a copy that stays: its file was replaced, or the copy cannot be read to tell whether it is whole.
+const KEPT: &str = "what was written may not be there, so this copy is kept until you remove it";
 
 /// Whether at `path` is still just what was seen there `before`. What cannot be read or compared is no yes.
 pub fn is_still(path: &Path, before: &Seen) -> bool {
@@ -324,6 +324,9 @@ pub(crate) fn replace(
     };
     #[cfg(test)]
     cut_short::reached("has its name");
+    // (Once renamed it has no other name. What is found by its first one all the same is the very file that is hidden:
+    // that is neither removed, nor is it said to be kept there.)
+    ended.iter().for_each(|()| temp.path.clear());
     // (On a disk of Windows WSL 2 does not find what was renamed as long as anything holds it. Only then it is let
     // go: held, its number is not given to another file, which would be taken for it.)
     temp.file.take_if(|_| cfg!(unix) && is_gone(path));
@@ -339,37 +342,45 @@ pub(crate) fn replace(
         there.and_then(|()| write_temp(aside, path, data, mode))
     };
     let spare = is_hidden().then(again).and_then(Result::ok);
+    // (Somebody can have removed or changed it. That it cannot be read just now ends no wait, as long as it may be there;
+    // but in the end it is not taken for a whole one: another one is written, where there is room.)
+    let whole = |t: &Temp| t.is_in_place(&seen(&t.path, most), data);
+    let stays = |t: &Temp| match seen(&t.path, most) {
+        Err(_) => t.is_there().unwrap_or(!is_gone(&t.path)),
+        now => t.is_in_place(&now, data),
+    };
     let started = std::time::Instant::now();
-    while spare.is_some() && is_hidden() && started.elapsed().as_secs() < 1 {
+    while spare.as_ref().is_some_and(stays) && is_hidden() && started.elapsed().as_secs() < 1 {
         #[cfg(test)]
         cut_short::waited();
         std::thread::sleep(A_MOMENT);
     }
     let now = seen(path, most);
-    let keep = |spare: &Temp| term::warn(&format!("{}: {KEPT}", spare.path.display()));
-    let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
-    let error = match ended {
+    let sign = aside.join(temp_start(path) + "0");
+    let say = |spare: &Temp| term::warn(&format!("{}: {KEPT}", spare.path.display()));
+    let error = match &ended {
         // (Also where a failure was reported: a network can lose the answer.)
         _ if temp.is_in_place(&now, data) => {
             spare.iter().for_each(discard);
+            // (What an earlier one said with an empty file, as below, is over.)
+            let _ = seen(&sign, 0).map(|it| it.map(|_| std::fs::remove_file(&sign)));
             return Ok(true);
         }
         // (What cannot be read is not called changed. And this one had the place: another file that
         // has it now came later, from a writer that asks for no lock. Whether that one knows of what
         // was written here nobody can tell, so what was waited with stays.)
-        Ok(()) if now.is_err() || is_another => {
-            spare.iter().for_each(keep);
+        Ok(()) if now.is_err() || matches!(&now, Ok(Some((is, _))) if *is != temp.made) => {
+            spare.iter().filter(|it| stays(it)).for_each(say);
             return Ok(true);
         }
-        Ok(()) => io::Error::other(CHANGED),
-        Err(error) => error,
+        _ => ended.err().unwrap_or_else(|| io::Error::other(CHANGED)),
     };
     let why = match (&before, now) {
         (Ok(Some(before)), Ok(Some(now))) if *before == now => {
             discard(spare.as_ref().unwrap_or(&temp));
             return Err(error);
         }
-        (_, Ok(None)) => "it is not there now (look again first: it can still come up)",
+        (_, Ok(None)) => "it is not there now (look again first: it may only be hidden)",
         (Ok(_), Ok(Some(_))) => "what is there now is not what was there before",
         _ => "whether it is as it was before cannot be told",
     };
@@ -377,13 +388,20 @@ pub(crate) fn replace(
     let words = words.split(" (os error").next().unwrap_or(&words);
     // (Its name can be another file's by now, or nobody's, and there it may not be allowed to stay:
     // what it held is written once more, and only then it is removed.)
-    let new = match spare.map_or_else(again, Ok) {
+    // (Where that fails too, and neither name has anything, an empty file says that something was there: the next ws
+    // would begin a new registry or index, over what may only be hidden. It has a name that no file had: what is hidden
+    // may be found by the name that it had before. What is kept elsewhere, of a dotfile, is begun by nobody.)
+    let is_lost = || by == aside && is_gone(path) && is_gone(&temp.path);
+    let mark = |_: &io::Error| drop(is_lost().then(|| std::fs::File::create_new(&sign)));
+    // (A copy that cannot be read now may be a whole one. It stays, whether there is another one or not, and is named.)
+    spare.iter().filter(|t| !whole(t) && stays(t)).for_each(say);
+    let new = match spare.filter(whole).map_or_else(again, Ok).inspect_err(mark) {
         Ok(again) => {
             discard(&temp);
             format!("kept: {}", again.path.display())
         }
         Err(_) if temp.is_there().unwrap_or(false) => format!("kept: {}", temp.path.display()),
-        Err(error) => format!("not under its name any more, nor to be written again: {error}"),
+        Err(error) => format!("not seen under its name now, nor to be written again: {error}"),
     };
     let said = format!("{words}: {why}, and what was to replace it is {new}");
     Err(io::Error::new(error.kind(), said))
@@ -468,8 +486,8 @@ pub(crate) fn interrupted(
         Err(why) => return Some(format!("it is not there, and {why}")),
     };
     let mut said =
-        "it is not there, and what was to replace it is: most likely a replacement or a \
-                    first write was interrupted. ws does not choose or restore one:"
+        "it is not there (look again first: it may only be hidden), but what was to replace it is, or an empty file that stands for it: \
+                    most likely a replacement or a first write was interrupted. ws does not choose or restore one:"
             .to_string();
     for file in left.iter().take(LOOKED_AT) {
         said.push_str(&format!("\n  {}", file.display()));
@@ -540,7 +558,7 @@ pub(crate) fn put_back(
 pub type Seen = Option<(Identity, Vec<u8>)>;
 
 /// Another process of this account put something else there, or wrote to it, in that moment.
-const CHANGED: &str = "another program changed it while it was replaced";
+const CHANGED: &str = "another program changed it while it was replaced, or it is not found yet";
 
 pub fn seen(path: &Path, most: u64) -> io::Result<Seen> {
     match read_ordinary(path, most) {
@@ -1728,26 +1746,32 @@ mod tests {
     }
 
     /// A copy that nobody can read by the end can be a whole one all the same. Whether another one is made or there is no
-    /// room for it: the first one stays, and it is named. Run in a process of its own: what it says is read.
+    /// room for it: the first one stays, and it is named. Of one that somebody has removed nothing is said. Run in a
+    /// process of its own: what it says is read.
     #[cfg(unix)]
     #[test]
     fn a_copy_that_cannot_be_read_is_named_all_the_same() {
         const NAME: &str = "core::fs::tests::a_copy_that_cannot_be_read_is_named_all_the_same";
         if let Some(to) = std::env::var_os("WS_TEST_UNREADABLE").map(PathBuf::from) {
-            let has_room = std::env::var_os("WS_TEST_ROOM").is_some();
+            let case = std::env::var("WS_TEST_CASE").unwrap();
             hide(&to, 0, |_, _| ());
             let at = to.clone();
             cut_short::at("waited for", move || {
-                close_to_readers(&left_beside(&at).unwrap().remove(0), &Held::default());
-                if !has_room {
+                let copy = left_beside(&at).unwrap().remove(0);
+                if case == "removed" {
+                    std::fs::remove_file(copy).unwrap();
+                } else {
+                    close_to_readers(&copy, &Held::default());
+                }
+                if case == "no room" {
                     cut_short::fill_up(at.parent());
                 }
             });
             let error = atomic_write(&to, b"ours", None).unwrap_err();
             return eprintln!("{error}");
         }
-        for has_room in [true, false] {
-            let dir = scratch(&format!("unreadable-{has_room}"));
+        for (case, how_many, whole_ones) in [("room", 1, 1), ("no room", 1, 0), ("removed", 0, 1)] {
+            let dir = scratch(&format!("unreadable-{}", case.replace(' ', "-")));
             if reads_anything(&dir) {
                 continue;
             }
@@ -1756,25 +1780,24 @@ mod tests {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
             child.args([NAME, "--exact", "--nocapture", "--test-threads=1"]);
             child.env("WS_TEST_UNREADABLE", &to);
-            if has_room {
-                child.env("WS_TEST_ROOM", "1");
-            }
+            child.env("WS_TEST_CASE", case);
             let ended = child.stdin(std::process::Stdio::null()).output().unwrap();
             let said = String::from_utf8_lossy(&ended.stderr);
-            assert!(ended.status.success(), "{has_room}: {said}");
+            assert!(ended.status.success(), "{case}: {said}");
             let (closed, others): (Vec<_>, Vec<_>) = left_beside(&to)
                 .unwrap()
                 .into_iter()
                 .partition(|path| std::fs::read(path).is_err());
-            assert_eq!(closed.len(), 1, "{has_room}: {said}");
+            assert_eq!(closed.len(), how_many, "{case}: {said}");
+            assert_eq!(said.matches(KEPT).count(), how_many, "{case}: {said}");
             let others = others.iter();
             let whole: Vec<_> = others
                 .filter(|path| std::fs::read(path).unwrap() == b"ours")
                 .collect();
-            assert_eq!(whole.len(), usize::from(has_room), "{said}");
+            assert_eq!(whole.len(), whole_ones, "{case}: {said}");
             for path in closed.iter().chain(whole) {
                 let path = path.display().to_string();
-                assert!(said.contains(&path), "{has_room}: {path} in {said}");
+                assert!(said.contains(&path), "{case}: {path} in {said}");
             }
             std::fs::remove_dir_all(&dir).unwrap();
         }

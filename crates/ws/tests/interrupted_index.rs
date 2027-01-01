@@ -5065,12 +5065,12 @@ fn an_apply_takes_no_other_configuration_by_its_old_name() {
 }
 
 /// A directory with the name of git's in a source is deployed as every other one: mise copies it. A copy of a private file
-/// in there is found.
+/// in there is found, and so it is in one with the name of LFS's.
 #[test]
 fn a_git_directory_in_a_source_is_looked_at() {
     for (n, kind) in ["backups", "blobs", "unfinished"].into_iter().enumerate() {
         let place = agreed_with_a_directory(&format!("inner-git-{n}"));
-        let source = place.world.checkout().join("dotfiles/d/.git/ws");
+        let source = place.world.checkout().join("dotfiles/d/.git/lfs/ws");
         let copy = private_copies(&source, &[kind]).remove(0);
         let refused = |args: &[&str], variables: &[(&str, &str)]| {
             let ended = place.ws(args, variables);

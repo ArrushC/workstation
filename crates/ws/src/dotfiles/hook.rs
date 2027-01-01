@@ -74,11 +74,8 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
         // again when it is done: what it looks at takes a while.
         let stops = || store::refuses(STOPPED);
         move || match what.as_str() {
-            "snapshot" if stops() => STOP_APPLY,
-            "snapshot" => match snapshot(refusal) {
-                0 if stops() => STOP_APPLY,
-                code => code,
-            },
+            "snapshot" if stops() || snapshot(refusal.clone()) != 0 || stops() => STOP_APPLY,
+            "snapshot" => 0,
             "record" => record(refusal),
             "status" => status(refusal),
             // (Whichever release the checkout pins: an update to it is stopped until this is done.)
