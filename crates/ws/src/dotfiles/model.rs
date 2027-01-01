@@ -1236,6 +1236,44 @@ mod tests {
         }
     }
 
+    /// A source whose listing fails, before its first entry or after some of them, or that of a directory in it, was not
+    /// looked through. That is an error of the whole check, and never taken for what was seen until then. (Where the
+    /// check can't run for another reason: `a_listing_that_ends_early_is_no_listing`, in `apply`.)
+    #[test]
+    fn a_source_that_is_not_listed_to_its_end_is_an_error() {
+        let s = Scratch::new("cut-short");
+        let source = s.repo().join("dotfiles/d");
+        for at in ["one", "two", "in/one", "in/two", "in/side/one"] {
+            s.write(&source.join(at), b"the repo's\n");
+        }
+        let store = s.store();
+        let status = s.status(&[("~/d", "dotfiles/d", "copy", "differs")], &[]);
+        let whole = s.load(&store, status.clone());
+        assert_eq!((whole.errors.len(), whole.items.len()), (0, 5));
+        let mut wrong = Vec::new();
+        for cut in [
+            source.clone(),
+            source.join("in"),
+            source.join("in").join("side"),
+        ] {
+            let all = std::fs::read_dir(&cut).unwrap().count();
+            for seen in 0..=all {
+                for kind in [
+                    std::io::ErrorKind::PermissionDenied,
+                    std::io::ErrorKind::NotFound,
+                    std::io::ErrorKind::Other,
+                ] {
+                    let model =
+                        fs::cut_short::listing(&cut, seen, kind, || s.load(&store, status.clone()));
+                    if model.status_ok || model.errors.is_empty() || !model.items.is_empty() {
+                        wrong.push((cut.clone(), seen, kind, model.items.len()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+    }
+
     /// mise says that a source is missing. Whether it was is told by what was read, each time the same: one that comes or
     /// goes after that is a change, for whoever looks again.
     #[test]

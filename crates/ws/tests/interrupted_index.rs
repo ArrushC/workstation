@@ -556,6 +556,26 @@ fn an_apply_stops_where_its_check_says_nothing_and_where_the_index_goes_later() 
         assert!(!ended.err.contains("WS_NO_BACKUP=1"), "{more:?}: {ended:?}");
     }
 
+    // (And both at once: mise gives no answer, and the index is interrupted. That is said first and by itself. Once it is
+    // put back, the other one is still there, and neither was a way past the other.)
+    place.world.write("fake/status.json", "no answer");
+    for is_back in [false, true] {
+        if is_back {
+            std::fs::rename(&left, place.index()).unwrap();
+        }
+        for more in OVERRIDES {
+            for (args, code) in [(&["baseline", "snapshot"][..], 3), (&["apply"], 1)] {
+                let ended = place.ws(args, more);
+                assert_eq!(ended.code, Some(code), "{more:?}: {ended:?}");
+                assert_eq!(ended.err.contains(UNKNOWN), is_back, "{more:?}: {ended:?}");
+                if !is_back {
+                    says_interrupted(&ended, &left);
+                }
+            }
+        }
+        assert_eq!(place.changes_by_mise().len(), 1, "it was applied");
+    }
+
     for more in OVERRIDES {
         let place = agreed("apply-later");
         place.world.write("fake/mise.between", INTERRUPT);
@@ -571,6 +591,16 @@ fn an_apply_stops_where_its_check_says_nothing_and_where_the_index_goes_later() 
         assert!(ended.err.contains("nothing applied"), "{ended:?}");
         assert_eq!(place.changes_by_mise(), Vec::<String>::new(), "{more:?}");
     }
+
+    // (So it is where the check cannot run, and the index goes while the sources are looked at.)
+    let place = agreed("apply-blind-later");
+    place.cannot_be_checked();
+    while_mise_answers(&place, &[(STATUS, 2, INTERRUPT)]);
+    let ended = place.ws(&["apply"], &no_backup);
+    assert!(!place.index().exists(), "not interrupted: {ended:?}");
+    assert_eq!(ended.code, Some(1), "{ended:?}");
+    assert!(ended.err.contains("nothing applied"), "{ended:?}");
+    assert_eq!(place.changes_by_mise(), Vec::<String>::new());
 }
 
 /// Beside a damaged index each variable does what it did: with one nothing is backed up, and
@@ -4714,6 +4744,129 @@ fn a_source_that_is_not_there_stops_an_apply_whatever_is_set() {
             wrong.push(format!("{case}: an edit: {ended:?}"));
         }
     }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// Here nothing else keeps the check from running. mise names a source and doesn't call it missing, and when `ws` looks,
+/// it isn't there: a disk that comes and goes, say, and it can be back when mise copies. So nobody has looked at it. It
+/// is no directory with nothing private in it, and no file that the repo has no more: no apply goes ahead, whatever is
+/// set. Once it is there again it is looked at like any other.
+#[test]
+fn a_source_that_is_away_when_it_is_looked_at_is_no_empty_one() {
+    let mut wrong = Vec::new();
+    for how in ["a directory", "a directory that is new here", "a file"] {
+        let case = format!("away-{}", how.replace(' ', "-"));
+        let place = agreed_with_a_directory(&case);
+        let world = &place.world;
+        let (live, source) = (world.home().join("d"), world.root.join("outside/d"));
+        let mut copies = Vec::new();
+        if how == "a directory" {
+            copies = private_copies(&source.join("ws"), &["backups", "blobs"]);
+        } else {
+            std::fs::remove_file(live.join("a")).unwrap();
+            std::fs::remove_dir(&live).unwrap();
+        }
+        if how == "a file" {
+            world.write("home/d", "a person's own line\n");
+            world.write("outside/d", "what the repo has\n");
+        } else if copies.is_empty() {
+            copies = private_copies(&source.join("ws"), &["backups", "blobs"]);
+            let said = std::fs::read_to_string(world.root.join("fake/status.json")).unwrap();
+            world.write(
+                "fake/status.json",
+                &said.replace("\"differs\"", "\"missing\""),
+            );
+        }
+        directory_from(&place, &source);
+        let away = world.root.join("away");
+        std::fs::rename(&source, &away).unwrap();
+        let before = place.everything();
+        let names = source.to_str().unwrap().replace('\\', "/");
+        wrong.extend(stops_without_an_answer(&place, &case, &names));
+        if place.everything() != before {
+            wrong.push(format!("{case}: something was changed"));
+        }
+        std::fs::rename(&away, &source).unwrap();
+        if let Some(copy) = copies.first() {
+            wrong.extend(goes_on_all_the_same(&place, &case, copy));
+            continue;
+        }
+        let ended = place.ws(&["baseline", "snapshot"], &[]);
+        if !ended.ok() || !ended.out.contains("backed up") {
+            wrong.push(format!("{case}: there again: {ended:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// Two things are wrong that have nothing to do with each other: for one the check can't run, and the other is a source
+/// that isn't there, or one with copies of private files. Both are said, by the hook and by `ws apply`. Whoever repairs
+/// only the one that is named would be stopped again, by something nobody had told them of.
+#[test]
+fn why_the_check_could_not_run_is_said_beside_what_else_stops_an_apply() {
+    for is_there in [true, false] {
+        let place = agreed_with_a_directory(&format!("two-reasons-{is_there}"));
+        let source = place.world.root.join("outside/d");
+        if is_there {
+            private_copies(&source.join("ws"), &["backups"]);
+        }
+        directory_from(&place, &source);
+        place.cannot_be_checked();
+        for variables in OVERRIDES {
+            for (args, code) in [(&["baseline", "snapshot"][..], 3), (&["apply"], 1)] {
+                let ended = place.ws(args, variables);
+                let case = format!("{is_there}: {args:?} {variables:?}: {ended:?}");
+                assert_eq!(ended.code, Some(code), "{case}");
+                assert!(names_path(&ended.err, &source), "{case}");
+                assert!(
+                    ended.err.contains("~/.two is not what the repo has there"),
+                    "{case}"
+                );
+            }
+        }
+        assert_eq!(place.changes_by_mise(), Vec::<String>::new());
+    }
+}
+
+/// mise says twice where a source is (`origin.source` and `source`), and the check goes by the first, or by the other
+/// where that one says nothing. So does the look for private files where the check can't run: what one of the two
+/// doesn't say is no reason to refuse, and of two that differ the one is looked at that the check would take.
+#[test]
+fn a_source_is_the_one_that_the_check_goes_by() {
+    for (n, said) in [
+        serde_json::json!(null),
+        serde_json::json!(""),
+        serde_json::json!([1]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for only in ["source", "origin"] {
+            let place = agreed_with_a_directory(&format!("one-of-two-{n}-{only}"));
+            let at = place.world.root.join("fake/status.json");
+            let mut status: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+            let entry = status["files"].as_array_mut().unwrap().last_mut().unwrap();
+            match only {
+                "source" => entry["origin"]["source"] = said.clone(),
+                _ => entry["source"] = said.clone(),
+            }
+            place.world.write("fake/status.json", &status.to_string());
+            place.cannot_be_checked();
+            goes_on_as_before(&place, only);
+        }
+    }
+    let place = agreed_with_a_directory("two-that-differ");
+    let source = place.world.root.join("outside/d");
+    let copies = private_copies(&source.join("ws"), &["backups", "blobs"]);
+    directory_from(&place, &source);
+    let said = std::fs::read_to_string(place.world.root.join("fake/status.json")).unwrap();
+    let mut said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let entry = said["files"].as_array_mut().unwrap().last_mut().unwrap();
+    entry["source"] = serde_json::json!(place.world.checkout().join("dotfiles/d"));
+    place.world.write("fake/status.json", &said.to_string());
+    place.cannot_be_checked();
+    let wrong = goes_on_all_the_same(&place, "two-that-differ", &copies[0]);
     assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
 }
 

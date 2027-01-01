@@ -783,7 +783,11 @@ fn a_status_that_fails_stops_and_the_override_is_for_other_failures() {
     host.mise_says("template error", 1);
     let seen = run(&host, &[]);
     stopped(&host, &seen, &format!("{COULDNT} (template error)"));
-    assert!(seen.err.contains("WS_NO_BACKUP=1"), "{seen:?}");
+    // (Named to say that it doesn't help here.)
+    assert!(
+        seen.err.contains("(WS_NO_BACKUP=1 does not change that.)"),
+        "{seen:?}"
+    );
     assert!(!seen.out.contains(RAN));
 
     let mut command = wsa(&host, &[]);

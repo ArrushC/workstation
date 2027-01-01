@@ -482,7 +482,7 @@ fn an_incomplete_or_malformed_status_entry_stops_the_apply() {
         ),
         (
             "a source that is not text",
-            UNKNOWN,
+            NAMED,
             entry(&|e| {
                 e.insert("source".into(), serde_json::json!([1]));
             }),
