@@ -4799,6 +4799,24 @@ fn a_source_that_is_away_when_it_is_looked_at_is_no_empty_one() {
     assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
 }
 
+/// The same of a template, whose live file nobody has touched: what mise would make of it then, nobody has looked at
+/// either.
+#[test]
+fn a_template_that_is_away_when_it_is_looked_at_is_not_applied_unseen() {
+    let place = agreed_with_a_directory("away-a-template");
+    let source = place.world.checkout().join("dotfiles/zshrc.tera");
+    let away = place.world.root.join("away");
+    std::fs::rename(&source, &away).unwrap();
+    let before = place.everything();
+    let names = source.to_str().unwrap().replace('\\', "/");
+    let wrong = stops_without_an_answer(&place, "away-a-template", &names);
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+    assert!(place.everything() == before, "something was changed");
+    std::fs::rename(&away, &source).unwrap();
+    let ended = place.ws(&["baseline", "snapshot"], &[]);
+    assert!(ended.ok(), "there again: {ended:?}");
+}
+
 /// Two things are wrong that have nothing to do with each other: for one the check can't run, and the other is a source
 /// that isn't there, or one with copies of private files. Both are said, by the hook and by `ws apply`. Whoever repairs
 /// only the one that is named would be stopped again, by something nobody had told them of.
