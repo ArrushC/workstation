@@ -207,6 +207,14 @@ impl Place {
         all
     }
 
+    /// One managed file that has nothing to do with anything here is enough for the check of an apply not to run: there
+    /// is a directory in its place. What mise manages is known all the same.
+    fn cannot_be_checked(&self) {
+        let at = self.world.home().join(".two");
+        std::fs::remove_file(&at).unwrap();
+        std::fs::create_dir(&at).unwrap();
+    }
+
     /// The calls to mise that would change something.
     fn changes_by_mise(&self) -> Vec<String> {
         let calls = std::fs::read_to_string(self.world.root.join("fake/mise.calls"));
@@ -532,9 +540,7 @@ fn an_apply_stops_whatever_is_set() {
 fn an_apply_stops_where_its_check_says_nothing_and_where_the_index_goes_later() {
     let no_backup = [("WS_NO_BACKUP", "1")];
     let place = agreed("apply-blind");
-    place
-        .world
-        .write("fake/mise.rules", "dot status --json\tstatus.json\t1\n");
+    place.cannot_be_checked();
     let ended = place.ws(&["apply"], &no_backup);
     assert!(ended.ok(), "as a rule it goes ahead: {ended:?}");
     assert_eq!(place.changes_by_mise().len(), 1);
@@ -4538,37 +4544,289 @@ fn a_directory_with_the_name_of_a_backup_set_counts_as_one() {
     }
 }
 
-/// Where mise does not say what it manages, nobody can tell whether private files would be deployed: the apply is
-/// stopped. Where a variable lets it go ahead all the same, that is said, with what may follow. (`WS_BACKED_UP=1` is
-/// `ws apply`'s word to the hook. To `ws apply` itself it says nothing.)
+/// Where the check cannot run, and mise says what it manages: an apply is stopped. A variable that is about backups lets
+/// it go ahead without one, and that is said. (`WS_BACKED_UP=1` is `ws apply`'s word to the hook. To `ws apply` itself
+/// it says nothing.)
 #[test]
-fn where_nobody_can_look_for_private_files_that_is_said() {
-    let place = agreed("cannot-look");
-    place.world.write("fake/status.json", "{");
-    let hook = ["baseline", "snapshot"];
+fn where_the_check_cannot_run_the_variable_that_lets_an_apply_go_on_is_named() {
+    let place = agreed("cannot-check");
+    place.cannot_be_checked();
     for (n, variables) in OVERRIDES.into_iter().enumerate() {
-        let ended = place.ws(&hook, variables);
+        let ended = place.ws(&["baseline", "snapshot"], variables);
         let is_open = n > 0;
         assert_eq!(ended.code, Some(if is_open { 0 } else { 3 }), "{ended:?}");
-        let is_said = ended.err.contains(UNSEEN);
-        assert_eq!(is_said, is_open, "{variables:?}: {ended:?}");
         // (The caller may have taken copies: that there is none is not said.)
         let name = ["", "WS_BACKED_UP", "WS_NO_BACKUP", "WS_NO_BACKUP"][n];
-        let goes_on = "is set, so the apply goes ahead without a backup made here";
-        let is_named = ended.err.contains(&format!(" {name}=1 {goes_on}"));
+        let is_named = ended.err.contains(&format!(
+            " {name}{GOES_ON}the apply goes ahead without a backup made here"
+        ));
         assert_eq!(is_named, is_open, "{variables:?}: {ended:?}");
-        let ended = place.ws(&["apply"], variables);
-        let is_open = n > 1;
-        assert_eq!(ended.ok(), is_open, "{variables:?}: {ended:?}");
-        let is_said = ended.err.contains(UNSEEN);
-        assert_eq!(is_said, is_open, "{variables:?}: {ended:?}");
     }
+    goes_on_as_before(&place, "cannot-check");
 }
 
 // --- private files, where the check cannot run or is not made -------------------------------------------
 
-/// Words that only the corrected program says where a variable lets an apply go on without its check.
-const UNSEEN: &str = "private files from outside the checkout";
+/// What is said, in one wording or another, where a variable lets an apply go on without its check,
+const GOES_ON: &str = "=1 is set, so ";
+/// how a variable is offered that would,
+const WAY_PAST: &str = "set WS_NO_BACKUP=1 for that run";
+/// and what is said where none does, as nobody can tell what mise would deploy.
+const UNKNOWN: &str = "whether mise would deploy copies of private files cannot be told: ";
+
+/// What is wrong where nobody can tell what mise would deploy: in a hook before an apply and in `ws apply`, with each of
+/// the variables and both. None of them goes on or offers a way past that is none. What failed is said (`names`), and how
+/// it is repaired. Of mise it is only asked what it manages, and nothing of a private file is shown.
+fn stops_without_an_answer(place: &Place, case: &str, names: &str) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for variables in OVERRIDES {
+        let variables = &[variables, &[AS_RELEASED]].concat();
+        for (args, code) in [(&["baseline", "snapshot"][..], 3), (&["apply"], 1)] {
+            let ended = place.ws(args, variables);
+            let said = &ended.err;
+            let reason = said.split(UNKNOWN).nth(1).unwrap_or_default();
+            let is_said = reason.replace('\\', "/").contains(names)
+                && reason.contains("Repair that and run this again: `mise dot status --json`")
+                && reason.contains("WS_NO_BACKUP=1 does not change that");
+            let is_offered = said.contains(WAY_PAST) || said.contains(GOES_ON);
+            let is_shown = ended.out.contains("synthetic") || said.contains("synthetic");
+            if ended.code != Some(code) || !is_said || is_offered || is_shown {
+                wrong.push(format!("{case}: {args:?} {variables:?}: {ended:?}"));
+            }
+        }
+    }
+    if !place.changes_by_mise().is_empty() {
+        let changes = place.changes_by_mise();
+        wrong.push(format!("{case}: mise was started for more: {changes:?}"));
+    }
+    wrong
+}
+
+/// `place`, where the first or the last of the entries that mise names is `entry`, whatever that is.
+fn with_any_entry(place: &Place, entry: &serde_json::Value, is_first: bool) {
+    let at = place.world.root.join("fake/status.json");
+    let mut said: serde_json::Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+    let files = said["files"].as_array_mut().unwrap();
+    files.insert(if is_first { 0 } else { files.len() }, entry.clone());
+    place.world.write("fake/status.json", &said.to_string());
+}
+
+/// One entry whose source mise does not name is enough, whatever else is wrong with it, beside others that are all in
+/// order, and wherever it stands: what it would deploy can be anywhere, so also a directory with copies of private files.
+#[test]
+fn one_source_that_is_not_named_stops_an_apply_whatever_is_set() {
+    let mut wrong = Vec::new();
+    for (n, entry) in [
+        serde_json::json!({"target": "~/x", "mode": "copy", "state": "differs"}),
+        serde_json::json!({"target": "~/x", "mode": "copy", "state": "differs", "source": ""}),
+        serde_json::json!({"target": "~/x", "mode": "copy", "state": "differs", "source": null}),
+        serde_json::json!({"target": "~/x", "mode": "template", "state": "missing", "source": ["/x"]}),
+        serde_json::json!({"target": "~/x", "mode": "copy", "state": "differs", "source": {"path": "/x"}}),
+        serde_json::json!({"target": "~/x", "mode": "hardlink", "state": "differs", "source": 7}),
+        serde_json::json!({"target": "~/x", "source": "", "origin": {"source": null}}),
+        serde_json::json!({}),
+        serde_json::json!("~/x"),
+        serde_json::json!(null),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for is_first in [true, false] {
+            let case = format!("not-named-{n}-{is_first}");
+            let place = agreed_with_a_directory(&case);
+            private_copies(&place.world.root.join("outside/d/ws"), &["backups", "blobs"]);
+            with_any_entry(&place, &entry, is_first);
+            let named = if entry["target"] == "~/x" { "\"~/x\"" } else { "null" };
+            let names = format!("mise names no source for {named}");
+            let before = place.everything();
+            wrong.extend(stops_without_an_answer(&place, &case, &names));
+            if place.everything() != before {
+                wrong.push(format!("{case}: something was changed"));
+            }
+            // (An edit of another entry deploys that one alone, whose source is named.)
+            let ended = place.ws(&["edit", "--apply", "~/.rc"], &[]);
+            assert!(ended.ok(), "{case}: {ended:?}");
+            let started = place.changes_by_mise().len();
+            for target in ["~/x", "~/new"] {
+                let ended = place.ws(&["edit", "--apply", target], &[("WS_NO_BACKUP", "1")]);
+                if ended.code != Some(1) || !ended.err.contains(&names) {
+                    wrong.push(format!("{case}: an edit of {target}: {ended:?}"));
+                }
+            }
+            assert_eq!(place.changes_by_mise().len(), started, "{case}");
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// As the real mise puts it, a file that it only tracks has no source, and neither has one that it removes: nothing is
+/// deployed for them, so that none is named says nothing. A variable lets an apply go on as before.
+#[test]
+fn what_is_only_tracked_or_removed_needs_no_source() {
+    for (mode, state, source) in [
+        ("track", "tracked", serde_json::json!("")),
+        ("absent", "differs", serde_json::Value::Null),
+    ] {
+        let place = agreed_with_a_directory(&format!("no-source-{mode}"));
+        let entry = serde_json::json!({
+            "target": "~/x", "source": source, "mode": mode, "state": state, "origin": {"source": null},
+        });
+        with_any_entry(&place, &entry, false);
+        place.cannot_be_checked();
+        goes_on_as_before(&place, mode);
+        let copy = private_copies(&place.world.checkout().join("dotfiles/d/ws"), &["blobs"]);
+        let begun = place.changes_by_mise().len();
+        let ended = place.ws(&["apply"], &[("WS_NO_BACKUP", "1")]);
+        assert_eq!(ended.code, Some(1), "{mode}: {ended:?}");
+        assert!(names_path(&ended.err, &copy[0]), "{mode}: {ended:?}");
+        assert_eq!(place.changes_by_mise().len(), begun, "{mode}");
+    }
+}
+
+/// mise names a source, and there is nothing in that place, or it is a link that leads nowhere: it may only be away (a
+/// disk that is not mounted), with copies of private files in it. mise itself deploys nothing then.
+#[test]
+fn a_source_that_is_not_there_stops_an_apply_whatever_is_set() {
+    let mut wrong = Vec::new();
+    for how in ["outside", "in the checkout", "below a file", "a link"] {
+        let case = format!("not-there-{}", how.replace(' ', "-"));
+        let place = agreed_with_a_directory(&case);
+        let world = &place.world;
+        let source = match how {
+            "outside" => world.root.join("away/d"),
+            "in the checkout" => world.checkout().join("dotfiles/away"),
+            "below a file" => world.checkout().join("dotfiles/rc/away"),
+            #[cfg(unix)]
+            _ => {
+                let link = world.checkout().join("dotfiles/away");
+                std::os::unix::fs::symlink(world.root.join("away/d"), &link).unwrap();
+                link
+            }
+            #[cfg(windows)]
+            _ => continue,
+        };
+        directory_from(&place, &source);
+        place.cannot_be_checked();
+        let names = source.to_str().unwrap().replace('\\', "/");
+        wrong.extend(stops_without_an_answer(&place, &case, &names));
+        let ended = place.ws(&["edit", "--apply", "~/d"], &[]);
+        if ended.code != Some(1) || !names_path(&ended.err, &source) {
+            wrong.push(format!("{case}: an edit: {ended:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// A directory that nobody else can list as long as this is held.
+struct Closed {
+    _held: std::fs::File,
+    #[cfg(unix)]
+    was: (PathBuf, std::fs::Permissions),
+}
+
+impl Closed {
+    /// (`mode`, on Unix: what is left of its rights.)
+    #[cfg_attr(windows, expect(unused_variables))]
+    fn new(dir: &Path, mode: u32) -> Closed {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let held = std::fs::File::open(dir).unwrap();
+            let was = held.metadata().unwrap().permissions();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            Closed {
+                _held: held,
+                was: (dir.to_path_buf(), was),
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).share_mode(0);
+            let options = options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            Closed {
+                _held: options.open(dir).unwrap(),
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Closed {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.was.0, self.was.1.clone());
+    }
+}
+
+/// A source that cannot be opened to be listed, or a directory somewhere in it, is not an empty one: there are copies of
+/// private files in it here. So it is where it can be listed and nothing in it be looked at.
+#[test]
+fn a_directory_that_cannot_be_listed_is_no_empty_one() {
+    let mut wrong = Vec::new();
+    for (n, (rel, mode)) in [
+        ("", 0o300),
+        ("in/side", 0o300),
+        ("in/side", 0o400),
+        ("in", 0o000),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let case = format!("not-listed-{n}");
+        let place = agreed_with_a_directory(&case);
+        let world = &place.world;
+        #[cfg(unix)]
+        if left::reads_anything(&world.root) {
+            return;
+        }
+        let outside = world.root.join("outside/d");
+        private_copies(&outside.join("in/side"), &["backups", "blobs"]);
+        directory_from(&place, &outside);
+        place.cannot_be_checked();
+        let dir = if rel.is_empty() {
+            outside.clone()
+        } else {
+            outside.join(rel)
+        };
+        let closed = Closed::new(&dir, mode);
+        let names = dir.to_str().unwrap().replace('\\', "/");
+        wrong.extend(stops_without_an_answer(&place, &case, &names));
+        let ended = place.ws(&["edit", "--apply", "~/d"], &[]);
+        if ended.code != Some(1) || !names_path(&ended.err, &dir) {
+            wrong.push(format!("{case}: an edit: {ended:?}"));
+        }
+        drop(closed);
+    }
+    assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+}
+
+/// That there is nothing is known where mise says so, or where a source is listed to its end and is empty: then there is
+/// nothing private in it, and a variable lets an apply go on without a backup as before. So it does past a link to
+/// nowhere in a source, which mise cannot copy.
+#[test]
+fn what_is_known_to_be_empty_stops_nothing() {
+    for how in ["no entry", "an empty source", "a link to nowhere in it"] {
+        let place = agreed_with_a_directory(&format!("empty-{}", how.replace(' ', "-")));
+        let world = &place.world;
+        let source = world.checkout().join("dotfiles/d");
+        std::fs::remove_file(source.join("a")).unwrap();
+        // (Nothing deploys these.)
+        private_copies(&world.checkout().join("notes/ws"), &["backups", "blobs"]);
+        private_copies(&world.root.join("outside/d/ws"), &["backups", "blobs"]);
+        match how {
+            "no entry" => world.write("fake/status.json", "{\"files\": [], \"edits\": 3}"),
+            "an empty source" => place.cannot_be_checked(),
+            _ => {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink("nowhere", source.join("lost")).unwrap();
+                place.cannot_be_checked();
+            }
+        }
+        goes_on_as_before(&place, how);
+    }
+}
 
 /// What mise says of `~/d`, whose source is `source`.
 fn directory_from(place: &Place, source: &Path) {
@@ -4585,21 +4843,19 @@ fn directory_from(place: &Place, source: &Path) {
 }
 
 /// What is wrong where `place` has `copies` that mise would deploy, and its check cannot run: a hook before an apply
-/// and `ws apply`, with each of the variables and both. Whatever is set, neither goes on; and where a variable would
-/// have let it, what is in the way is named.
+/// and `ws apply`, with each of the variables and both. Whatever is set, neither goes on, what is in the way is named,
+/// and no variable is offered.
 fn goes_on_all_the_same(place: &Place, case: &str, copy: &Path) -> Vec<String> {
     let mut wrong = Vec::new();
     let before = place.everything();
-    for (n, variables) in OVERRIDES.into_iter().enumerate() {
+    for variables in OVERRIDES {
         let variables = &[variables, &[AS_RELEASED]].concat();
-        for (args, code, is_let) in [
-            (&["baseline", "snapshot"][..], 3, n > 0),
-            (&["apply"], 1, n > 1),
-        ] {
+        for (args, code) in [(&["baseline", "snapshot"][..], 3), (&["apply"], 1)] {
             let ended = place.ws(args, variables);
             let is_said = names_path(&ended.err, copy) && ended.err.contains("private files");
+            let is_offered = ended.err.contains(WAY_PAST) || ended.err.contains(GOES_ON);
             let is_shown = ended.out.contains("synthetic") || ended.err.contains("synthetic");
-            if ended.code != Some(code) || is_let && !is_said || is_shown {
+            if ended.code != Some(code) || !is_said || is_offered || is_shown {
                 wrong.push(format!("{case}: {args:?} {variables:?}: {ended:?}"));
             }
         }
@@ -4610,8 +4866,9 @@ fn goes_on_all_the_same(place: &Place, case: &str, copy: &Path) -> Vec<String> {
     wrong
 }
 
-/// And where there is none, each of them goes on as before with the variable that is for it. (A release that is too old
-/// for the checkout does not stop a hook whose caller took the copies.)
+/// And where there is none, each of them goes on as before with the variable that is for it, and where none is set, the
+/// one that would help is named. (A release that is too old for the checkout does not stop a hook whose caller took the
+/// copies.)
 fn goes_on_as_before(place: &Place, case: &str) {
     let is_old = case.ends_with("older-ws");
     for (n, variables) in OVERRIDES.into_iter().enumerate() {
@@ -4621,10 +4878,16 @@ fn goes_on_as_before(place: &Place, case: &str) {
         assert_eq!(hook.code, Some(code), "{case} {variables:?}: {hook:?}");
         let apply = place.ws(&["apply"], variables);
         assert_eq!(apply.ok(), n > 1, "{case} {variables:?}: {apply:?}");
-        let is_said = [&hook, &apply].map(|ended| ended.err.contains(UNSEEN));
+        let is_said = [&hook, &apply].map(|ended| ended.err.contains(GOES_ON));
         assert_eq!(
             is_said,
             [n == 2 || n > 0 && !is_old, n > 1],
+            "{case} {variables:?}: {hook:?} {apply:?}"
+        );
+        let is_offered = [&hook, &apply].map(|ended| ended.err.contains(WAY_PAST));
+        assert_eq!(
+            is_offered,
+            [n == 0, n < 2],
             "{case} {variables:?}: {hook:?} {apply:?}"
         );
     }
@@ -4685,38 +4948,49 @@ const AS_RELEASED: (&str, &str) = ("WS_ASSUME_RELEASE", "1");
 const NEWER_PIN: &str = "[tools]\n\"github:ArrushC/workstation\" = { version = \"99.0.0\", version_prefix = \"ws-v\" }\n\n[dotfiles]\n";
 
 /// mise itself does not say what it manages: it ends with an error, says something that is no list, or leaves out where
-/// the files of an entry are. Then every file in the checkout may be one that it deploys, and the copies are looked for
-/// in all of it. Only where there is none a variable lets the apply go on, and then it is said what nobody looked at.
+/// the files of an entry are. Then nobody can tell what would be deployed, and from where: nothing is, whatever is set
+/// and whether or not there are copies of private files, in the checkout or outside it.
 #[test]
-fn where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at() {
+fn where_mise_does_not_say_what_it_manages_nothing_is_applied() {
     let mut wrong = Vec::new();
-    for (n, (said, code)) in [
-        ("{", 0),
-        ("", 0),
-        ("no list at all\n", 0),
-        ("[]", 0),
-        ("{\"files\": 3}", 0),
-        ("{\"files\": [3]}", 0),
-        ("{\"files\": [{\"target\": \"~/d\", \"mode\": \"copy\", \"state\": \"differs\"}]}", 0),
-        ("{\"files\": [{\"target\": \"~/d\", \"mode\": \"copy\", \"state\": \"differs\", \"source\": \"\"}]}", 0),
-        ("", 1),
-        ("killed\n", 137),
+    for (n, (said, code, names)) in [
+        ("{", 0, "mise dot status --json: unreadable output"),
+        ("", 0, "mise dot status --json: unreadable output"),
+        (
+            "no list at all\n",
+            0,
+            "mise dot status --json: unreadable output",
+        ),
+        ("[]", 0, "mise lists no files"),
+        ("{\"files\": null}", 0, "mise lists no files"),
+        ("{\"files\": 3}", 0, "mise lists no files"),
+        ("{\"files\": [3]}", 0, "mise names no source for null"),
+        (
+            "{\"files\": [{\"target\": \"~/d\", \"mode\": \"copy\", \"state\": \"differs\"}]}",
+            0,
+            "mise names no source for \"~/d\"",
+        ),
+        ("", 1, "mise dot status exited 1"),
+        ("killed\n", 137, "killed"),
     ]
     .into_iter()
     .enumerate()
     {
-        for inside in ["dotfiles/d/ws", "elsewhere/state"] {
-            let case = format!("unlisted-{n}-{}", inside.replace('/', "-"));
+        for copies_in in ["", "home/.config/mise/dotfiles/d/ws", "outside/d/ws"] {
+            let case = format!("unlisted-{n}-{}", copies_in.replace('/', "-"));
             let place = agreed_with_a_directory(&case);
             let world = &place.world;
             world.write("fake/status.json", said);
             let rule = format!("dot status --json\tstatus.json\t{code}\n");
             world.write("fake/mise.rules", &rule);
-            goes_on_as_before(&place, &case);
-            let calls = world.root.join("fake/mise.calls");
-            std::fs::rename(calls, world.root.join("fake/calls-before")).unwrap();
-            let copies = private_copies(&world.checkout().join(inside), &["blobs"]);
-            wrong.extend(goes_on_all_the_same(&place, &case, &copies[0]));
+            if !copies_in.is_empty() {
+                private_copies(&world.root.join(copies_in), &["blobs", "backups"]);
+            }
+            let before = place.everything();
+            wrong.extend(stops_without_an_answer(&place, &case, names));
+            if place.everything() != before {
+                wrong.push(format!("{case}: something was changed"));
+            }
         }
     }
     assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
@@ -4724,7 +4998,7 @@ fn where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at() {
 
 /// A copy that cannot be read just now may be deployed a moment later: another program has it for itself, or a person has
 /// taken it away from everyone first. Its name says what it is, also where it was moved to another directory. Something in
-/// the checkout that is no file and no directory is not waited for.
+/// a source that is no file and no directory is not waited for.
 #[test]
 fn a_private_copy_that_cannot_be_read_is_known_by_its_name() {
     let place = agreed_with_a_directory("unreadable-copy");
@@ -4736,12 +5010,12 @@ fn a_private_copy_that_cannot_be_read_is_known_by_its_name() {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let pipe = world.checkout().join("dotfiles/pipe");
+        let pipe = world.checkout().join("dotfiles/d/pipe");
         let pipe = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
         // SAFETY: `pipe` is a terminated string that outlives the call.
         assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
     }
-    world.write("fake/status.json", "{");
+    place.cannot_be_checked();
     goes_on_as_before(&place, "a pipe");
     let mut wrong = Vec::new();
     for dir in ["blobs", "contents"] {
@@ -4753,11 +5027,11 @@ fn a_private_copy_that_cannot_be_read_is_known_by_its_name() {
             copy = to.join(copy.file_name().unwrap());
         }
         let held = close_to_readers(&copy);
-        for (n, variables) in OVERRIDES.into_iter().enumerate() {
+        for variables in OVERRIDES {
             for (args, code) in [(&["baseline", "snapshot"][..], 3), (&["apply"], 1)] {
                 let ended = place.ws(args, variables);
                 let is_said = names_path(&ended.err, &copy);
-                if ended.code != Some(code) || n > 1 && !is_said {
+                if ended.code != Some(code) || !is_said {
                     wrong.push(format!("{dir}, {args:?} {variables:?}: {ended:?}"));
                 }
             }
@@ -4769,25 +5043,25 @@ fn a_private_copy_that_cannot_be_read_is_known_by_its_name() {
 }
 
 /// An entry's source can be anywhere. Where mise names it, it is looked at wherever it is. Where mise names nothing,
-/// nobody can know of one outside the checkout: that is what is said then.
+/// nobody can know of one outside the checkout: then nothing is applied.
 #[test]
-fn a_source_outside_the_checkout_is_looked_at_where_mise_names_it() {
+fn a_source_outside_the_checkout_is_looked_at_or_nothing_is_applied() {
     let place = agreed_with_a_directory("outside");
     let world = &place.world;
     let outside = world.root.join("outside/d");
     let copies = private_copies(&outside, &["backups"]);
     directory_from(&place, &outside);
-    std::fs::remove_file(world.home().join(".two")).unwrap();
-    std::fs::create_dir(world.home().join(".two")).unwrap();
-    let wrong = goes_on_all_the_same(&place, "outside", &copies[0]);
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    place.cannot_be_checked();
+    let mut wrong = goes_on_all_the_same(&place, "outside", &copies[0]);
     world.write("fake/status.json", "{");
-    goes_on_as_before(&place, "outside, and not named");
+    let why = "mise dot status --json: unreadable output";
+    wrong.extend(stops_without_an_answer(&place, "not named", why));
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// A file that cannot be read is no private copy, and nobody has read it before: where a variable lets an apply go on
-/// without the check, it goes on. It lies in the source of a directory, or anywhere in the checkout where mise does not
-/// say what it manages.
+/// without the check, it goes on. So does an edit that applies a file which mise does not manage yet, for which all of
+/// the checkout is looked at.
 #[test]
 fn a_file_that_cannot_be_read_stops_nothing_where_the_check_cannot_run() {
     for at in ["dotfiles/d/closed", "notes/closed"] {
@@ -4797,14 +5071,12 @@ fn a_file_that_cannot_be_read_stops_nothing_where_the_check_cannot_run() {
         if left::reads_anything(&world.root) {
             return;
         }
-        if at.starts_with("notes") {
-            world.write("fake/status.json", "{");
-        }
         world.write(&format!("home/.config/mise/{at}"), "x\n");
         let _held = close_to_readers(&world.checkout().join(at));
-        std::fs::remove_file(world.home().join(".two")).unwrap();
-        std::fs::create_dir(world.home().join(".two")).unwrap();
+        place.cannot_be_checked();
         goes_on_as_before(&place, at);
+        let ended = place.ws(&["edit", "--apply", "--yes", "~/new"], &[]);
+        assert!(ended.ok(), "{at}: {ended:?}");
     }
 }
 
@@ -4986,22 +5258,34 @@ fn what_a_link_leads_to_is_no_source() {
     }
 }
 
-/// Where mise does not say what it has, a source outside the checkout is not known. An edit that applies says so, as an
-/// apply does that goes on without the check. Where mise does say it, or nothing is applied, nothing is said.
+/// Where mise does not say what it has, nobody can tell what an edit would deploy that applies, so it is not started, as
+/// an apply is not. Without `--apply` it is: that is how a person repairs it. Where mise does say it, nothing is said.
 #[test]
-fn an_edit_that_applies_says_where_mise_gives_no_answer() {
-    const SAID: &str = "mise may deploy private files unseen";
+fn an_edit_that_applies_is_not_started_where_mise_gives_no_answer() {
     let place = agreed_with_a_directory("edit-without-an-answer");
-    let edit = |args: &[&str], is_said: bool| {
-        let ended = place.ws(&[&["edit"], args].concat(), &[]);
-        assert!(ended.ok(), "{args:?}: {ended:?}");
-        assert_eq!(ended.err.contains(SAID), is_said, "{args:?}: {ended:?}");
-    };
-    edit(&["--apply", "~/d"], false);
-    place.world.write("fake/status.json", "{");
-    edit(&["--apply", "~/d"], true);
-    edit(&["~/d"], false);
+    for (n, variables) in OVERRIDES.into_iter().enumerate() {
+        place.world.write("fake/mise.rules", WITH_AN_ANSWER);
+        for (args, is_started) in [
+            (&["edit", "--apply", "~/d"][..], true),
+            (&["edit", "~/d"], true),
+        ] {
+            let ended = place.ws(args, variables);
+            assert_eq!(ended.ok(), is_started, "{args:?} {variables:?}: {ended:?}");
+            assert!(!ended.err.contains(UNKNOWN), "{args:?}: {ended:?}");
+        }
+        let without = WITH_AN_ANSWER.replacen("\t0", "\t1", 1);
+        place.world.write("fake/mise.rules", &without);
+        let ended = place.ws(&["edit", "--apply", "~/d"], variables);
+        assert_eq!(ended.code, Some(1), "{variables:?}: {ended:?}");
+        assert!(ended.err.contains(UNKNOWN), "{variables:?}: {ended:?}");
+        let ended = place.ws(&["edit", "~/d"], variables);
+        assert!(ended.ok(), "{variables:?}: {ended:?}");
+        assert_eq!(place.changes_by_mise().len(), 3 * (n + 1), "{variables:?}");
+    }
 }
+
+/// What the stand-in for mise goes by where it says what it manages.
+const WITH_AN_ANSWER: &str = "dot status --json\tstatus.json\t0\ndot diff\tdiff.txt\t0\n";
 
 /// What git's LFS has of the checkout is no copy of a private file, though each content there has its digest for a name.
 /// Where all of the checkout is looked at, that is passed over, and a copy is found all the same. So it is with what it
@@ -5025,7 +5309,8 @@ fn what_git_has_of_its_own_stops_nothing() {
     goes_on("a file that is tracked");
     with_an_entry(&place, "~/link", &world.checkout(), "symlink");
     goes_on("a link to the checkout");
-    world.write("fake/status.json", "{");
+    with_an_entry(&place, "~/all", &world.checkout(), "copy");
+    place.cannot_be_checked();
     goes_on_as_before(&place, "large files");
     let begun = place.changes_by_mise().len();
     let copy = private_copies(&world.checkout().join("notes"), &["blobs"]).remove(0);
@@ -5079,7 +5364,7 @@ fn a_git_directory_in_a_source_is_looked_at() {
         };
         refused(&["edit", "--apply", "~/d"], &[]);
         refused(&["edit", "--apply", "--yes", "~/new"], &[]);
-        place.world.write("fake/status.json", "{");
+        place.cannot_be_checked();
         refused(&["edit", "--apply", "~/d"], &[("WS_BACKED_UP", "1")]);
         refused(&["apply"], &[("WS_NO_BACKUP", "1")]);
         assert_eq!(place.changes_by_mise(), Vec::<String>::new(), "{kind}");
@@ -5087,7 +5372,7 @@ fn a_git_directory_in_a_source_is_looked_at() {
 }
 
 /// Where the checkout is the source of an entry itself, or lies in one, mise copies what git has of it, too: a copy of a
-/// private file in there is found, also where the check cannot run, and where mise does not say that it is a source.
+/// private file in there is found, also where the check cannot run.
 #[test]
 fn what_git_has_of_a_checkout_that_is_a_source_is_looked_at() {
     for is_itself in [true, false] {
@@ -5113,10 +5398,7 @@ fn what_git_has_of_a_checkout_that_is_a_source_is_looked_at() {
         directory_from(&place, source);
         refused(&["edit", "--apply", "~/d"], &[]);
         refused(&["edit", "--apply", "~/new"], &[("WS_BACKED_UP", "1")]);
-        std::fs::remove_file(world.home().join(".two")).unwrap();
-        std::fs::create_dir(world.home().join(".two")).unwrap();
-        refused(&["apply"], &[("WS_NO_BACKUP", "1")]);
-        world.write("fake/status.json", "{");
+        place.cannot_be_checked();
         refused(&["edit", "--apply", "~/d"], &[]);
         refused(&["apply"], &[("WS_NO_BACKUP", "1")]);
         assert_eq!(place.changes_by_mise(), Vec::<String>::new());
@@ -5304,7 +5586,8 @@ fn a_copy_that_was_deleted_here_can_be_taken_out_of_the_repository() {
 /// `ws edit --apply` has mise deploy the whole entry once the editor is closed, and mise runs no hook before that. So
 /// what the entry would deploy is looked at first, however it is named and wherever `--apply` stands. An entry that mise
 /// does not know yet can have any source in the checkout. Another entry, an edit without `--apply`, help, and the same
-/// entry without the copies are as before; also where mise does not say what it manages, and nothing is there.
+/// entry without the copies are as before. Where mise does not say what it manages, it is not started, with or without
+/// them.
 #[test]
 fn an_edit_that_applies_deploys_no_copy_of_a_private_file() {
     let mut wrong = Vec::new();
@@ -5354,9 +5637,11 @@ fn an_edit_that_applies_deploys_no_copy_of_a_private_file() {
             wrong.push(format!("mise names nothing, {variables:?}: {ended:?}"));
         }
         std::fs::rename(source.join("ws"), place.world.root.join("private")).unwrap();
-        for _ in 0..2 {
+        for code in [1, 0] {
             let ended = place.ws(&["edit", "--apply", "~/d"], variables);
-            assert!(ended.ok(), "{variables:?}: {ended:?}");
+            if ended.code != Some(code) {
+                wrong.push(format!("without the copies, {variables:?}: {ended:?}"));
+            }
             let _ = std::fs::rename(status.with_extension("before"), &status);
         }
     }

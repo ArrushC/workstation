@@ -726,6 +726,53 @@ fn confirm(risky: &[(Item, &'static str)], home: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// A source whose listing fails, before its first entry or after some of them, or that of a directory in it, was not
+    /// looked through: what was seen until then says nothing of the rest. So no variable lets an apply go on, whether or
+    /// not a copy of a private file is behind it. (In a process of its own: the state directory and the checkout are
+    /// named in its environment.)
+    #[test]
+    fn a_listing_that_ends_early_is_no_listing() {
+        use fs::cut_short::listing;
+        let name = "a_listing_that_ends_early_is_no_listing";
+        let Some(dir) = reconcile::tests::in_a_process_of_its_own("apply", name) else {
+            return;
+        };
+        let source = dir.join("outside/d");
+        let inside = source.join("in/side");
+        std::fs::create_dir_all(&inside).unwrap();
+        for at in [&source, &source.join("in"), &inside] {
+            std::fs::write(at.join("one"), "one\n").unwrap();
+            std::fs::write(at.join("two"), "two\n").unwrap();
+        }
+        model::SAID.set(Some(serde_json::json!({"files": [
+            {"target": "~/d", "source": source, "mode": "copy", "state": "differs"},
+        ]})));
+        let goes_on = || matches!(couldnt_run("a reason", true), Decision::Apply { .. });
+        let mut wrong = Vec::new();
+        for is_private in [false, true] {
+            if is_private {
+                let data = b"synthetic private content\n";
+                std::fs::write(inside.join(store::sha(data)), data).unwrap();
+            }
+            assert_eq!(goes_on(), !is_private, "it is listed to its end");
+            for cut in [&source, &source.join("in"), &inside] {
+                let all = std::fs::read_dir(cut).unwrap().count();
+                for seen in 0..=all {
+                    for kind in [
+                        std::io::ErrorKind::PermissionDenied,
+                        std::io::ErrorKind::NotFound,
+                        std::io::ErrorKind::Other,
+                    ] {
+                        if listing(cut, seen, kind, goes_on) {
+                            wrong.push((is_private, cut.clone(), seen, kind));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+    }
+
     fn asks(args: &[&str]) -> Option<Result<(), String>> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         help(&args)
