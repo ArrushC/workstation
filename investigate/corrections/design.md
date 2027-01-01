@@ -382,3 +382,12 @@ for that (`trial/`) is built no more; in its place the pull request's program be
   show that the corrections made it. More than that in `now` and none in the others would be a reason to stop. The test stays as it is.
 - `endpoint`: as before. Its three files, with their sums, replace those of run 53041772483 as what is proposed for the measurement.
   Nothing of it runs on anybody's PC.
+
+**What `busy` of the nineteenth said** (run 53168400004): `now` passed 25 of 25, and none of its 537,292 reads missed the
+registry. **The other two were not measured at all:** each of their 50 runs ended while the test made its world, because my script
+had unpacked those two programs without `scripts/ws`, of which a world has a copy. The job was green all the same, as it judges
+nothing. I had tried the script with stand-ins for `git` and `cargo` only, which could not show that.
+
+**Twentieth commit** (`[busy only]`): `scripts/ws` is unpacked too, a program that gives no count ends the job with 1, and there are
+60 runs of each program. Tried with the three real programs on Linux first, twice each: all counted. Nothing else changes, the
+program least of all. What I expect is what is written above for `busy`.

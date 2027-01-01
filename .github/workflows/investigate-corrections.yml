@@ -21,7 +21,7 @@ env:
 jobs:
   # The tests of the findings, one after another, with what each of them saw.
   shown:
-    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[breakages only]') && !contains(github.event.head_commit.message, '[busy only]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -41,7 +41,7 @@ jobs:
 
   # Only for the corrected program: the whole suite, as ws-ci.yml runs it on Windows.
   stage:
-    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[busy only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -73,7 +73,7 @@ jobs:
 
   whole:
     needs: stage
-    if: ${{ needs.stage.outputs.stage == 'corrected' && !contains(github.event.head_commit.message, '[breakages only]') }}
+    if: ${{ needs.stage.outputs.stage == 'corrected' && !contains(github.event.head_commit.message, '[breakages only]') && !contains(github.event.head_commit.message, '[busy only]') }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -109,9 +109,9 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      - name: A busy writer, 25 times with each of three programs
+      - name: A busy writer, 60 times with each of three programs
         shell: bash
-        run: bash investigate/corrections/busy.sh 25
+        run: bash investigate/corrections/busy.sh 60
 
   # Each deliberate breakage that only Windows can notice, or that Windows has to notice too.
   breakages:
@@ -137,7 +137,7 @@ jobs:
   # ws for Linux with a home on a disk of Windows, in a WSL distribution made for it: a state directory in what mise
   # manages, by way of links that Windows and Linux made there, and in other letters. Built here: no artifact.
   wsl:
-    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[breakages only]') && !contains(github.event.head_commit.message, '[busy only]') }}
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
@@ -236,7 +236,7 @@ jobs:
   # none to speak of: that it does what it says, stops where it has to, and cleans up only after itself.
   # And whether a file that OneDrive or the like keeps in step can still be written.
   endpoint:
-    if: ${{ !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[breakages only]') && !contains(github.event.head_commit.message, '[busy only]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
