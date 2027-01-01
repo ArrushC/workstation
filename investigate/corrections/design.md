@@ -391,3 +391,17 @@ nothing. I had tried the script with stand-ins for `git` and `cargo` only, which
 **Twentieth commit** (`[busy only]`): `scripts/ws` is unpacked too, a program that gives no count ends the job with 1, and there are
 60 runs of each program. Tried with the three real programs on Linux first, twice each: all counted. Nothing else changes, the
 program least of all. What I expect is what is written above for `busy`.
+
+**What the nineteenth and the twentieth showed** (runs 53168400004 and 53169651436; every job green), held against what is written above:
+
+- `shown` 95 passed, `whole` 1,180 passed, none failed. `breakages`: 114 changes, 137 pairs of a change and a test, all noticed.
+  `endpoint`: 38 of 38 checks. `wsl`: 259 checks, all as expected.
+- An interruption while it waits, WSL 2, disk of Windows: as expected for the program now, for both files: one whole copy, named, and
+  nothing lost. `ws-k1` and 0.3.0 lost all three earlier entries, **for the index too, which I had not known**. 0.3.0 loses them
+  without being ended: the next `ws` begins anew while the file is hidden. Putting back while it is held is refused, as the name is taken.
+- Ended at any moment: **not as expected.** I had thought that 0.3.0 and `ws-k1` would lose something now and then. None of the three
+  did, in about 1,025 times each. So it shows no difference between them.
+- Two that write all the time: as expected, 0 of 4,402 called a failure and no registry wrong (18 of 2,230 for `ws-last`).
+- What is found while a file is hidden: not found by its first name, and not removed by it. It **is** in a listing of its directory. An
+  empty file made under the first name is read as the file itself meanwhile; one under a name that no file had is not.
+- `busy`: 60 of 60 for each program, 0 of 1,754,602, 2,001,614 and 1,951,640 reads missed the registry. Not seen again, and not explained.
