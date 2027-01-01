@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_reconcile_deploys_no_copy_that_is_an_entry_itself
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -602,7 +602,7 @@
+         ));
+         return false;
+     }
+-    let deploys = p.mise_apply.is_some() || p.writes.iter().any(|w| !w.repo_side);
++    let deploys = p.writes.iter().any(|w| !w.repo_side);
+     if deploys && discloses(&item.seen, "nothing written") {
+         return false;
+     }

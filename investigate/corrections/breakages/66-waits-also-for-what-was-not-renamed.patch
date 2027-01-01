@@ -1,12 +1,12 @@
 # noticed-by: lib core::fs::tests::nothing_is_waited_for_that_is_there_or_was_not_renamed
 --- a/crates/ws/src/core/fs.rs
 +++ b/crates/ws/src/core/fs.rs
-@@ -328,7 +328,7 @@
-     // (Something else may hold it a little longer: another process, or the system itself. Only what was renamed is
-     // waited for, only as long as nothing has the name, and for a second at most.)
-     let started = std::time::Instant::now();
--    while cfg!(unix) && ended.is_ok() && is_gone(path) && started.elapsed().as_secs() < 1 {
-+    while is_gone(path) && started.elapsed().as_secs() < 1 {
-         #[cfg(test)]
-         cut_short::WAITED.set(cut_short::WAITED.get() + 1);
-         std::thread::sleep(A_MOMENT);
+@@ -336,7 +336,7 @@
+     // waited for, only as long as nothing has the name, and for a second at most. Should this process be ended
+     // meanwhile, nothing else would say what was there: so that is written once more first, and where it cannot be,
+     // nothing is waited for.)
+-    let is_hidden = || cfg!(unix) && ended.is_ok() && is_gone(path);
++    let is_hidden = || is_gone(path);
+     let again = || {
+         let there = if by == aside { Ok(()) } else { own_dir(aside) };
+         there.and_then(|()| write_temp(aside, path, data, mode))

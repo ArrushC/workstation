@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_deploys_no_copy_of_a_private_file
+--- a/crates/ws/src/commands.rs
++++ b/crates/ws/src/commands.rs
+@@ -30,7 +30,7 @@
+     let why_not = |arg: &String| apply::refused_argument(&[arg.into()]);
+     let fails = |why| term::fail(&format!("{so}: {why} Leave it out, or --apply."));
+     let refused = || flags.iter().find_map(why_not).map(fails).is_some();
+-    let discloses = || reconcile::discloses(&reconcile::sources(&asked), so);
++    let discloses = || reconcile::discloses(&reconcile::sources(&[]), so);
+     if changes && (store::refuses(so) || flags.iter().any(applies) && (refused() || discloses())) {
+         return ExitCode::FAILURE;
+     }

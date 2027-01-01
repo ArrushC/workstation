@@ -341,3 +341,44 @@ each of those tests had passed without a change.
 - **`ws claude-settings`: not as I expected.** I had written that the settings would be merged and called replaced by another
   program. The command refuses a home on a disk of Windows before it writes anything, in WSL 1 and 2, in 0.3.0 as now, because it doesn't
   know the access rules of that disk. So the fault that the reader described can't happen there. (In WSL 1 it refuses its own disk too.)
+
+**Nineteenth commit** (all jobs): the program is the pull request's final one, with four more corrections (`candidate`): private copies are looked for
+also where the check before an apply cannot run, in what a person has `ws reconcile` or `ws edit --apply` deploy, no other directory is
+taken for a home that is no UTF-8, and what was written is beside a file before that file is waited for. The change that was tried
+for that (`trial/`) is built no more; in its place the pull request's program before this correction is, as `ws-k1`. Written before it ran:
+
+- `shown`, `whole`: every test passes. Twenty tests are new here. (Those that are for Unix alone, the one about the home and most of
+  the new ones of `core/fs.rs` among them, run in the pull request's own CI.)
+- `breakages`: 114 in all, 48 of them new, and some of the others in the words of the program now. Each is noticed by each test that it names.
+- `wsl`, **an interruption while it waits** (`pair.rs killed`), for the registry and now for the baseline index as well. The new file is
+  held for 4 seconds, and that `ws` is killed half a second after. While the file is still held another `ws` records
+  one more, and what it names is put back as a person would. Once the file is let go, its contents are read, and once more after
+  one more was recorded. The dotfiles that the index knows are changed first, so that no later record can make up for a lost entry. I expect:
+  - WSL 2, disk of Windows, the program now: killed while it waits; one copy is beside the file, whole, with all four entries; the
+    next `ws` begins nothing anew and names that copy; nothing is lost. For both files.
+  - `ws-k1` there, the registry: no copy, the next one begins a new registry, and the three entries of before are lost. So this is
+    the control that the demonstration can show a loss. For the index I don't know it beforehand: it only says what is seen.
+  - What putting back does while the file is still held I don't know either. It must not cost anything: that is in "nothing is lost".
+  - Everywhere else the file is found all the time, there is nothing beside it, and nothing is lost.
+- `wsl`, **one `ws` writes all the time, and another one is ended at any moment of its work** (`pair.rs ended`, new). After each
+  time it is looked at whether every directory that a `ws` said it had recorded is in the registry. It only says what it saw. Between
+  the rename and the copy that is whole there is a moment (some milliseconds) in which nothing beside the file says what was
+  there; who is ended just then, while something holds the file, and is followed by another `ws` at once, can lose what was recorded. I
+  expect 0.3.0 and `ws-k1` to lose something now and then on the disk of Windows in WSL 2, and the program now less or nothing. Everywhere
+  else: nothing, in no program.
+- `wsl`, two `ws` that write all the time: as in the eighteenth. The program now calls no write a failure, no registry is wrong, and
+  no file is left: so no copy stays beside a file that came up.
+- `wsl`, **what is found while the new file is hidden** (`held.rs`, three questions more). Is it found by the name that it had before
+  its rename, and is it lost if it is removed by that name? Is it in a listing of its directory? What becomes of an empty file that is made beside it, under that name or under one
+  that no file had? I don't know the answers. The program is written for the worst of them: it forgets the first name once the rename is
+  done, and where it can make no copy it gives the empty file a name that no file had.
+- `wsl`, the rest: as in the eighteenth. The job may take 75 minutes now: it does more.
+- `busy` (new). In the pull request's CI of `373cf72c` (tests alone; its program is `9d4c40b5`) T7 failed on Windows, which nobody had
+  foretold: one of 21,949 reads found no registry and was told "it was not there just now, and is again". All 300 replacements and
+  all 193 `ws open` were recorded, and no read found a torn file. The same test had seen such a gap once before, on 2026-12-24, with
+  the program of then; that is not explained. What writes, locks and reads the registry on Windows is the same in `before` and
+  `now`. So the same unchanged test runs 25 times here with each of three programs, in turn: ws 0.3.0 as released, `before`, and the
+  final one. I expect no gap, or one or two, in any of them. Few runs: no gap proves nothing, and one in `now` alone would not
+  show that the corrections made it. More than that in `now` and none in the others would be a reason to stop. The test stays as it is.
+- `endpoint`: as before. Its three files, with their sums, replace those of run 53041772483 as what is proposed for the measurement.
+  Nothing of it runs on anybody's PC.

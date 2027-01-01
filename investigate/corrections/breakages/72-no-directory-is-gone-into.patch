@@ -1,0 +1,15 @@
+# noticed-by: interrupted_index no_variable_lets_private_files_out_where_the_check_cannot_run
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
+# noticed-by: interrupted_index a_source_outside_the_checkout_is_looked_at_where_mise_names_it
+# noticed-by: interrupted_index an_edit_that_applies_deploys_no_copy_of_a_private_file
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1348,7 +1348,7 @@
+             // git's LFS has of the checkout or a submodule: those files have the digest of what they hold for a name, too.)
+             let (all, git) = (all.flatten().map(|it| it.path()), repo.join(".git"));
+             let is_lfs = |it: &PathBuf| it.starts_with(&git) && it.ends_with("lfs");
+-            left.extend(all.filter(|it| !(is_lfs(it) || it.is_dir() && it.is_symlink())));
++            left.extend(all.filter(|it| it.is_file()));
+         } else if path.is_file() {
+             let is = fs::fingerprint(&path, fs::read_bytes(&path).unwrap_or_default().as_deref());
+             seen.extend([(PathBuf::new(), None), (path, is)]);

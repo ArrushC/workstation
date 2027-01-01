@@ -602,6 +602,10 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         ));
         return false;
     }
+    let deploys = p.mise_apply.is_some() || p.writes.iter().any(|w| !w.repo_side);
+    if deploys && discloses(&item.seen, "nothing written") {
+        return false;
+    }
     let link = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
     // What mise is asked to apply gets the protection ws's own writes get: mise, forced,
     // replaces a link with a file just as a rename would.
@@ -645,12 +649,9 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         }
     }
     // (What another `ws reconcile` writes meanwhile may be in no copy of either, and this one could replace it.)
-    let _alone = match store.lock_changes() {
-        Ok(lock) => lock,
-        Err(why) => {
-            red_err(&format!("nothing written: {why}"));
-            return false;
-        }
+    let fails = |why| red_err(&format!("nothing written: {why}"));
+    let Ok(_alone) = store.lock_changes().map_err(fails) else {
+        return false;
     };
     let now = match stale(p, store, home) {
         Ok(now) => now,
@@ -722,8 +723,7 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
     // (Read whole, however large it is: so was the copy. What mise writes is looked at below.)
     let seen = |w: &Write| {
         let path = tilde(&w.path);
-        let why =
-            |error| format!("{path} cannot be compared with what is in the backup ({error}).");
+        let why = |it| format!("{path} cannot be compared with what is in the backup ({it}).");
         fs::seen_at_last(&w.path, u64::MAX).map_err(why)
     };
     let before: Result<Vec<_>, _> = p.writes.iter().map(seen).collect();
@@ -887,10 +887,8 @@ pub fn resolve_conflicts<'a>(
     if store::refuses("nothing was opened") {
         return None;
     }
-    if let Err(why) = placed(store, home) {
-        red_err(&format!("nothing was opened: {why}"));
-        return None;
-    }
+    let fails = |why| red_err(&format!("nothing was opened: {why}"));
+    placed(store, home).map_err(fails).ok()?;
     let item = p.item;
     let merged = p.writes.iter().find(|w| !w.repo_side)?.data.clone()?;
     // (Not where others clean up: a person's work is in it.)
@@ -1262,10 +1260,7 @@ pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
     // (Some disks take no notice of case, also on Linux those of Windows: so none is taken of it here.)
     let real = |dir: &Path| match fs::resolved(dir) {
         Ok(real) => Ok(PathBuf::from(real.to_string_lossy().to_uppercase())),
-        Err(error) => Err(format!(
-            "where {} leads cannot be told ({error})",
-            dir.display()
-        )),
+        Err(error) => Err(format!("what {} is cannot be told: {error}", dir.display())),
     };
     let is_safe = || {
         // (A person can have made a link of what is in the store, too. `kept` takes none.)
@@ -1305,19 +1300,61 @@ pub(crate) fn discloses(seen: &[(PathBuf, fs::Fingerprint)], so: &str) -> bool {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let (begun, _) = name.split_once(".ws-tmp-").unwrap_or_default();
         let mut dirs = path.ancestors().skip(1).filter_map(Path::file_name);
-        name == digest.as_str() || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
+        // (A stored content that cannot be read now is known by its name alone, and so it is in the directory where a
+        // store has them: git can have changed its line ends.)
+        let is_kept = path.with_file_name("").ends_with("dotfiles/blobs") || digest.is_empty();
+        let is_stored = name == digest.as_str() || is_kept && is_sha(&name);
+        is_stored || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
     };
     let Some((copy, _)) = seen.iter().skip(1).step_by(2).find(is_copy) else {
         return false;
     };
     let copy = copy.display();
     term::fail(&format!(
-        "{so}: mise would deploy what looks like private files that an older ws kept a copy of: {copy}. Nothing was \
-         moved or deleted. Move the directories with such copies (`backups`, `blobs`, or all of that state directory) to \
-         a private place that is neither managed nor in the checkout, have WS_STATE_DIR name another one if ws still \
-         uses it, see what git has of them and what was deployed, and run this again. (No variable changes that.)"
+        "{so}: mise may deploy what looks like private files that an older ws kept a copy of: {copy}. Nothing was \
+         moved or deleted. Move the directories with such copies (`backups`, `blobs`, `kept`, or all of that state \
+         directory) to a private place that is neither managed nor in the checkout, have WS_STATE_DIR name another one \
+         if ws still uses it, see what git has of them and what was deployed, and run this again. (No variable changes that.)"
     ));
     true
+}
+
+/// What `discloses` goes by where the check could not run or is not made: all that lies in the sources of the entries
+/// that are `asked` for (none: of every one), whatever ws makes of the rest. Where mise does not say what those are, or
+/// one of the words is the target of none (another spelling, a file that is not managed yet, the value of an option), it
+/// may be any of those that mise names, and every file in the checkout. One elsewhere, that mise does not name, is not
+/// found, and where it gives no answer that is said; nor is one that only a linked directory in the checkout leads to.
+/// An entry that makes links deploys no copies, here as in the check itself.
+pub(crate) fn sources(asked: &[String]) -> Vec<(PathBuf, fs::Fingerprint)> {
+    let home = paths::home().unwrap_or_default();
+    let repo = paths::repo().unwrap_or_default();
+    // (What is relative mise takes from where it is started for: the home.)
+    let full = |text: &str| home.join(model::expand(text, &home));
+    let named = |file: &Value, at: &str| file[at].as_str().filter(|it| !it.is_empty()).map(full);
+    let asked: Vec<_> = asked.iter().map(|arg| Some(full(arg))).collect();
+    let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+    let says = |why: &String| term::warn(&format!("mise may deploy private files unseen ({why})"));
+    let doc = model::status().inspect_err(says).unwrap_or_default();
+    let copied = |it: &&Value| !matches!(it["mode"].as_str(), Some("symlink" | "symlink-each"));
+    let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
+    let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
+    let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
+    let more = left.len() < asked.len().max(1);
+    left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
+    let mut seen = Vec::new();
+    while let Some(path) = left.pop_last() {
+        if let Ok(all) = std::fs::read_dir(&path) {
+            // (No directory that is linked in there, which mise does not copy, and no file of another kind. Nor what
+            // git's LFS has of the checkout or a submodule: those files have the digest of what they hold for a name, too.)
+            let (all, git) = (all.flatten().map(|it| it.path()), repo.join(".git"));
+            let is_lfs = |it: &PathBuf| it.starts_with(&git) && it.ends_with("lfs");
+            left.extend(all.filter(|it| !(is_lfs(it) || it.is_dir() && it.is_symlink())));
+        } else if path.is_file() {
+            let is = fs::fingerprint(&path, fs::read_bytes(&path).unwrap_or_default().as_deref());
+            seen.extend([(PathBuf::new(), None), (path, is)]);
+        }
+    }
+    seen
 }
 
 /// What mise manages now, where copies may be kept in the store; or why that is not so, or cannot be told. It is asked

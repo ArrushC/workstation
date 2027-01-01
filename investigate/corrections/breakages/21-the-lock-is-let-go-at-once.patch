@@ -2,12 +2,12 @@
 # noticed-by: lib dotfiles::reconcile::tests::of_two_at_once_neither_loses_what_the_other_wrote
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -645,7 +645,7 @@
-         }
+@@ -650,7 +650,7 @@
      }
      // (What another `ws reconcile` writes meanwhile may be in no copy of either, and this one could replace it.)
--    let _alone = match store.lock_changes() {
-+    let _ = match store.lock_changes() {
-         Ok(lock) => lock,
-         Err(why) => {
-             red_err(&format!("nothing written: {why}"));
+     let fails = |why| red_err(&format!("nothing written: {why}"));
+-    let Ok(_alone) = store.lock_changes().map_err(fails) else {
++    let Ok(_) = store.lock_changes().map_err(fails) else {
+         return false;
+     };
+     let now = match stale(p, store, home) {

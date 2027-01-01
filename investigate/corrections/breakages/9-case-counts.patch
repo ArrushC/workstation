@@ -1,12 +1,12 @@
 # noticed-by: interrupted_index nor_in_another_repository_or_under_another_spelling
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1264,7 +1264,7 @@
+@@ -1259,7 +1259,7 @@
  pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
      // (Some disks take no notice of case, also on Linux those of Windows: so none is taken of it here.)
      let real = |dir: &Path| match fs::resolved(dir) {
 -        Ok(real) => Ok(PathBuf::from(real.to_string_lossy().to_uppercase())),
 +        Ok(real) => Ok(PathBuf::from(real.to_string_lossy().to_string())),
-         Err(error) => Err(format!(
-             "where {} leads cannot be told ({error})",
-             dir.display()
+         Err(error) => Err(format!("what {} is cannot be told: {error}", dir.display())),
+     };
+     let is_safe = || {

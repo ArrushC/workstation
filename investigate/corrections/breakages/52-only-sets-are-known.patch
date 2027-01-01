@@ -1,12 +1,14 @@
 # noticed-by: interrupted_index copies_of_private_files_that_an_older_ws_left_are_not_deployed
 --- a/crates/ws/src/dotfiles/reconcile.rs
 +++ b/crates/ws/src/dotfiles/reconcile.rs
-@@ -1305,7 +1305,7 @@
-         let name = path.file_name().unwrap_or_default().to_string_lossy();
-         let (begun, _) = name.split_once(".ws-tmp-").unwrap_or_default();
-         let mut dirs = path.ancestors().skip(1).filter_map(Path::file_name);
--        name == digest.as_str() || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
-+        false && (name == digest.as_str() || begun.get(1..).is_some_and(is_sha)) || dirs.any(backup::is_set)
+@@ -1303,8 +1303,8 @@
+         // (A stored content that cannot be read now is known by its name alone, and so it is in the directory where a
+         // store has them: git can have changed its line ends.)
+         let is_kept = path.with_file_name("").ends_with("dotfiles/blobs") || digest.is_empty();
+-        let is_stored = name == digest.as_str() || is_kept && is_sha(&name);
+-        is_stored || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
++        let is_stored = false;
++        is_stored || dirs.any(backup::is_set)
      };
      let Some((copy, _)) = seen.iter().skip(1).step_by(2).find(is_copy) else {
          return false;

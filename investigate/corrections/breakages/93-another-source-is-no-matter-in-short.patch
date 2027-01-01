@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_takes_no_other_source_or_configuration
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -222,7 +222,7 @@
+             // Short options sharing a dash. After `j` (and `edit`'s `m`) the rest is its value.
+             for (at, letter) in arg.char_indices().skip(1) {
+                 match letter {
+-                    'C' | 'E' | 'P' | 's' => return Some(format!("-{letter} {WHY}")),
++                    'C' | 'E' | 'P' => return Some(format!("-{letter} {WHY}")),
+                     'j' | 'm' => {
+                         // (`bootstrap` has no `m`: what follows it there is looked at.)
+                         value_next = letter == 'j' && at + 1 == arg.len();

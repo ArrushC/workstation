@@ -7,9 +7,17 @@
 //!   registry has: on a slow disk many of them make it so slow that the two seldom meet.
 //! pair grab <bin> <program> <world> <state directory> <milliseconds> <what is expected: as-ever, waited, failed or any>
 //!   One `ws` writes the registry, and this program has the new file open from before the rename, for so long.
-//! pair killed <bin> <program> <world> <state directory> <milliseconds>
-//!   The same, and that `ws` is ended half a second after its new file was taken hold of, if it has not ended by itself.
-//!   Then, while the file is held still, another `ws` records one more. What is in the registry afterwards? It only says so.
+//! pair killed <bin> <program> <world> <state directory> <milliseconds> <registry or index> <what is expected: kept, found or any>
+//!   The same with the registry or the baseline index, and that `ws` is ended half a second after its new file was taken
+//!   hold of, if it has not ended by itself. Then, while the file is held still, another `ws` has to change the same file, and a
+//!   person asks for what is beside it to be put back. What is in the file once it is let go, and what in the copies?
+//!   kept: a copy was there with all of it, the next `ws` did not begin anew, and named the copy; nothing is lost. found: the
+//!   file was there all the time, and no copy. lost: it was not there, nor a copy, and the next `ws` began anew. any: it only
+//!   says so.
+//! pair ended <bin> <program> <world> <state directory> <seconds>
+//!   One `ws` records directories all the time, and another one is ended at any moment of its work, again and again. After
+//!   each time: is all that was recorded in the registry? It only says what it saw: between a rename and the copy there is
+//!   a moment in which there is none yet.
 //! Exit status: 1 where something is not as it has to be (with `must` 1), or not as expected.
 //!
 //! What has to be in the registry: the very text that `ws` writes, and nothing else around it; every entry that a `ws` said
@@ -387,7 +395,7 @@ fn grab(words: &[String]) -> bool {
         if (what == "failed") != (kept == [true]) || (what != "failed" && !left.is_empty()) || (ended.code == 0 && !ended.hands_over(&world.at("grabbed"))) {
             wrong.push(format!("beside it: {left:?}, the same bytes as in the registry: {kept:?}"));
         }
-        if what == "failed" && !ended.said.contains("it is not there now, and what was to replace it is kept") {
+        if what == "failed" && !(ended.said.contains("it is not there now") && ended.said.contains(", and what was to replace it is kept: ")) {
             wrong.push("the failure does not say what is there".into());
         }
         let is_good = wrong.is_empty() && (expected == "any" || expected == what);
@@ -410,26 +418,104 @@ fn grab(words: &[String]) -> bool {
     false
 }
 
-fn killed(words: &[String]) {
+/// The registry or the baseline index, of which `names` were recorded.
+struct Kind {
+    dir: PathBuf,
+    file: &'static str,
+    is_index: bool,
+}
+
+impl Kind {
+    fn new(world: &World, what: &str) -> Kind {
+        match what {
+            "index" => Kind { dir: world.state.join("dotfiles"), file: "baseline.json", is_index: true },
+            _ => Kind { dir: world.state.clone(), file: "workspaces.json", is_index: false },
+        }
+    }
+
+    /// A `ws` that records `name` there.
+    fn record(&self, world: &World, name: &str) -> Command {
+        if !self.is_index {
+            return world.command(&world.at(name));
+        }
+        // (A dotfile that is the same here and in the checkout: a hook after an apply records it.)
+        for dir in ["home/d", "home/.config/mise/dotfiles/d"] {
+            std::fs::create_dir_all(world.world.join(dir)).unwrap();
+            std::fs::write(world.world.join(dir).join(name), format!("what {name} holds\n")).unwrap();
+        }
+        let mut run = world.command("");
+        let mut other = Command::new(run.get_program());
+        other.args(["baseline", "record"]).env_clear().stdin(Stdio::null());
+        for (key, value) in run.get_envs() {
+            other.env(key, value.unwrap());
+        }
+        run = other;
+        run
+    }
+
+    /// Which of `names` are in `text` with all that belongs to them, or why that is no such file.
+    fn holds(&self, world: &World, text: &str, names: &[&str]) -> Result<Vec<String>, String> {
+        if !self.is_index {
+            let entries = entries_of(text)?;
+            let is_there = |name: &str| entries.iter().any(|(n, path, _)| short(n) == name && *path == world.at(name));
+            return Ok(names.iter().filter(|name| is_there(name)).map(|name| name.to_string()).collect());
+        }
+        if !text.ends_with("}\n") && !text.ends_with('}') {
+            return Err(format!("{} bytes that do not end as an index", text.len()));
+        }
+        // (An entry names the content that was stored by its sum: that has to be there, and be what the dotfile holds.)
+        let stored = |name: &str| {
+            let (_, rest) = text.split_once(&format!("d/{name}\": {{"))?;
+            let entry = rest.split('}').next()?;
+            let sum = entry.split_once("\"sha256\": \"")?.1.split('"').next()?;
+            std::fs::read_to_string(self.dir.join("blobs").join(sum)).ok()
+        };
+        let is_there = |name: &str| stored(name).is_some_and(|holds| holds == format!("what {name} holds\n"));
+        Ok(names.iter().filter(|name| is_there(name)).map(|name| name.to_string()).collect())
+    }
+
+    /// The files beside it that were to replace it.
+    fn beside(&self) -> Vec<String> {
+        let start = format!(".{}.ws-tmp-", self.file);
+        let names = std::fs::read_dir(&self.dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+        names.filter(|name| name.starts_with(&start)).collect()
+    }
+}
+
+fn killed(words: &[String]) -> bool {
     let world = World::new(words);
     let held = Duration::from_millis(words[4].parse().unwrap());
-    let before = ["omega", "older-1", "older-2"];
-    for name in before.iter().chain(&["grabbed", "next"]) {
+    let (kind, expected) = (Kind::new(&world, &words[5]), words[6].as_str());
+    let before = ["older-1", "older-2", "older-3"];
+    let all = ["older-1", "older-2", "older-3", "grabbed"];
+    for name in all.iter().chain(&["next", "after"]) {
         std::fs::create_dir_all(Path::new(&world.at(name)).join(".git")).unwrap();
     }
     for name in before {
-        assert_eq!(world.open(&world.at(name)).code, 0);
+        let ended = kind.record(&world, name).output().unwrap();
+        assert!(ended.status.success(), "{}", String::from_utf8_lossy(&ended.stderr));
     }
+    if kind.is_index {
+        // (From now on they are not the same here and in the checkout: what was the same once is known from the index
+        // alone, and no later record can make up for it.)
+        for name in before {
+            std::fs::write(world.world.join("home/d").join(name), "changed here\n").unwrap();
+        }
+    }
+    let clean = |text: &str| text.trim_end().replace(world.state.to_str().unwrap(), "<state>");
+    let file = kind.dir.join(kind.file);
     for round in 1..=60 {
         let stop = AtomicBool::new(false);
         let (send, caught) = std::sync::mpsc::channel();
-        let is_done = std::thread::scope(|scope| {
+        // (For another round there has to be something to record once more.)
+        let first = if kind.is_index { format!("grabbed-{round}") } else { "grabbed".to_string() };
+        let all: Vec<&str> = before.iter().copied().chain([first.as_str()]).collect();
+        let mut one = kind.record(&world, &first);
+        let seen = std::thread::scope(|scope| {
             scope.spawn(|| {
                 while !stop.load(Ordering::Relaxed) {
-                    for name in std::fs::read_dir(&world.state).unwrap().flatten().map(|e| e.file_name()) {
-                        if name.to_string_lossy().starts_with(".workspaces.json.ws-tmp-")
-                            && let Ok(file) = File::open(world.state.join(&name))
-                        {
+                    for name in kind.beside() {
+                        if let Ok(file) = File::open(kind.dir.join(&name)) {
                             send.send(()).unwrap();
                             std::thread::sleep(held);
                             drop(file);
@@ -439,7 +525,7 @@ fn killed(words: &[String]) {
                 }
             });
             // (This very process was started here, and only it is ended.)
-            let mut one = world.command(&world.at("grabbed")).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+            let mut one = one.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
             let started = Instant::now();
             let is_caught = loop {
                 if caught.try_recv().is_ok() {
@@ -453,49 +539,191 @@ fn killed(words: &[String]) {
             if !is_caught {
                 stop.store(true, Ordering::Relaxed);
                 one.wait().unwrap();
-                return false;
+                return None;
             }
             std::thread::sleep(Duration::from_millis(500));
             let by_itself = one.try_wait().unwrap();
             let _ = one.kill();
             let ended = one.wait_with_output().unwrap();
-            let is_found = world.state.join("workspaces.json").symlink_metadata().is_ok();
-            let beside = left_in(&world.state);
-            let next = world.open(&world.at("next"));
-            println!(
-                "     {}: held for {} ms (caught in round {round}). The first ws: {}. Then the registry was {}, and beside it: {}. The next ws: exit {}{}",
-                world.program,
-                held.as_millis(),
-                by_itself.map_or("still at it, and killed".to_string(), |s| format!(
-                    "ended by itself with {}: {}",
-                    s.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&ended.stderr).trim_end().replace(world.state.to_str().unwrap(), "<state>")
-                )),
-                if is_found { "found" } else { "not found" },
-                if beside.is_empty() { "nothing".to_string() } else { format!("{} copies", beside.len()) },
-                next.code,
-                if next.said.is_empty() { String::new() } else { format!(": {}", next.said.replace(world.state.to_str().unwrap(), "<state>")) },
-            );
-            true
+            let is_found = file.symlink_metadata().is_ok();
+            let copies: Vec<(String, String)> = kind.beside().into_iter().map(|name| (name.clone(), std::fs::read_to_string(kind.dir.join(&name)).unwrap_or_default())).collect();
+            let next = kind.record(&world, "next").output().unwrap();
+            let next_said = String::from_utf8_lossy(&next.stderr).into_owned();
+            // (As a person would who reads that: the command is the one that is named there.)
+            let sum = next_said.split_once("ws baseline put-back ").map(|(_, rest)| rest.chars().take_while(char::is_ascii_hexdigit).collect::<String>());
+            let back = sum.map(|sum| {
+                let like = world.command("");
+                let mut run = Command::new(like.get_program());
+                run.args(["baseline", "put-back", &sum]).env_clear().stdin(Stdio::null());
+                for (key, value) in like.get_envs() {
+                    run.env(key, value.unwrap());
+                }
+                let ended = run.output().unwrap();
+                format!("exit {}: {}", ended.status.code().unwrap_or(-1), clean(&format!("{}{}", String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr))))
+            });
+            Some((by_itself, String::from_utf8_lossy(&ended.stderr).into_owned(), is_found, copies, next.status.code().unwrap_or(-1), next_said, back))
         });
-        if !is_done {
-            continue;
-        }
+        let Some((by_itself, first_said, is_found, copies, next_code, next_said, back)) = seen else { continue };
         // (It is let go of by now.)
-        let (text, _) = registry(&world.state).unwrap();
-        let entries = entries_of(&text).unwrap();
-        let is_there = |name: &str| entries.iter().any(|(n, ..)| short(n) == name);
-        let kept = before.iter().filter(|name| is_there(name)).count();
+        let started = Instant::now();
+        let text = loop {
+            match std::fs::read_to_string(&file) {
+                Ok(text) => break text,
+                Err(_) if started.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(5)),
+                Err(error) => break format!("(it is not there: {error})"),
+            }
+        };
+        let there = kind.holds(&world, &text, &all);
+        let whole: Vec<bool> = copies.iter().map(|(_, text)| kind.holds(&world, text, &all).is_ok_and(|has| has.len() == all.len())).collect();
+        // (And afterwards all goes on: one more is recorded, and nothing of before is lost by that either.)
+        let after = kind.record(&world, "after").output().unwrap();
+        let with_after: Vec<&str> = all.iter().copied().chain(["after"]).collect();
+        let at_last = std::fs::read_to_string(&file).map_err(|error| error.to_string()).and_then(|text| kind.holds(&world, &text, &with_after));
+        let has_all = |found: &Result<Vec<String>, String>, n: usize| found.as_ref().is_ok_and(|has| has.len() == n);
+        let names_it = copies.iter().all(|(name, _)| next_said.contains(name.as_str()));
+        let is_kept = by_itself.is_none() && !is_found && whole == [true] && names_it && (kind.is_index || next_code != 0);
+        let is_there = is_found && copies.is_empty() && next_code == 0;
+        let nothing_lost = has_all(&there, all.len()) && has_all(&at_last, with_after.len());
+        let is_good = match expected {
+            "kept" => is_kept && nothing_lost,
+            "found" => is_there && nothing_lost,
+            "lost" => by_itself.is_none() && !is_found && copies.is_empty() && next_code == 0 && !nothing_lost,
+            _ => true,
+        };
         println!(
-            "       {} once it was let go: {kept} of the 3 entries of before are in the registry; that of the first ws: {}; of the next: {}; beside it: {} copies",
-            if kept == 3 { "NOTHING LOST:" } else { "ENTRIES LOST:" },
-            is_there("grabbed"),
-            is_there("next"),
-            left_in(&world.state).len()
+            "{} {}, {}: held for {} ms (caught in round {round}). The first ws: {}. Then the file was {}, and beside it: {} copies, whole and with all {} entries: {whole:?}. The next ws: exit {next_code}{}",
+            if expected == "any" { "    " } else { ["FAIL", "PASS"][usize::from(is_good)] },
+            world.program,
+            words[5],
+            held.as_millis(),
+            by_itself.map_or("still at it, and killed".to_string(), |s| format!("ended by itself with {}: {}", s.code().unwrap_or(-1), clean(&first_said))),
+            if is_found { "found" } else { "not found" },
+            copies.len(),
+            all.len(),
+            if next_said.is_empty() { String::new() } else { format!("\n       | {}", clean(&next_said).replace('\n', "\n       | ")) },
         );
-        return;
+        if let Some(back) = back {
+            println!("       put back while it is held still: {}", back.replace('\n', "\n       | "));
+        }
+        let kept = there.as_ref().map_or(0, |has| has.iter().filter(|name| before.contains(&name.as_str())).count());
+        println!(
+            "       {} once it was let go: {kept} of the 3 entries of before are in the file, and {there:?}; after one more was recorded (exit {}): {at_last:?}; beside it: {} copies",
+            if kept == 3 { "NOTHING LOST:" } else { "ENTRIES LOST:" },
+            after.status.code().unwrap_or(-1),
+            kind.beside().len()
+        );
+        return is_good;
     }
-    println!("     {}: the new file was never caught", world.program);
+    println!("FAIL {}: the new file was never caught", world.program);
+    false
+}
+
+fn ended(words: &[String]) -> bool {
+    let world = World::new(words);
+    let seconds = Duration::from_secs(words[4].parse().unwrap());
+    let ours: Vec<String> = (0..8).map(|n| format!("ended-{n}")).collect();
+    let others: Vec<String> = (0..8).map(|n| format!("other-{n}")).collect();
+    for name in ours.iter().chain(&others) {
+        std::fs::create_dir_all(Path::new(&world.at(name)).join(".git")).unwrap();
+    }
+    // (The directories that a `ws` said it had recorded, and when: an entry of them has to be there from then on.)
+    let known: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let stop = AtomicBool::new(false);
+    let refused: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let clean = |text: &str| text.trim_end().replace(world.state.to_str().unwrap(), "<state>");
+    let (mut tried, mut killed, mut not_at_once, mut with_copy, mut anew, mut lost, mut put_back) = (0, 0, 0, 0, 0, 0, 0);
+    let mut lines = Vec::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for name in others.iter().cycle() {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let ended = world.open(&world.at(name));
+                if ended.code == 0 {
+                    known.lock().unwrap().insert(name.clone(), ended.from);
+                } else {
+                    refused.lock().unwrap().push(clean(&ended.said));
+                }
+            }
+        });
+        let started = Instant::now();
+        let mut random = 20_270_101_u64;
+        for name in ours.iter().cycle() {
+            if started.elapsed() > seconds {
+                break;
+            }
+            tried += 1;
+            random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let (from, before) = (now(), known.lock().unwrap().clone());
+            // (This very process was started here, and only it is ended.)
+            let mut one = world.command(&world.at(name)).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            std::thread::sleep(Duration::from_micros((random >> 33) % 160_000));
+            let by_itself = one.try_wait().unwrap();
+            let _ = one.kill();
+            one.wait().unwrap();
+            killed += u32::from(by_itself.is_none());
+            if by_itself.is_some_and(|status| status.success()) {
+                known.lock().unwrap().insert(name.clone(), from);
+            }
+            let is_there = world.state.join("workspaces.json").symlink_metadata().is_ok();
+            let copies = || left_in(&world.state).into_iter().filter(|name| name.starts_with(".workspaces.json.ws-tmp-")).count();
+            not_at_once += u32::from(!is_there);
+            with_copy += u32::from(!is_there && copies() > 0);
+            let text = registry(&world.state).map(|(text, _)| text);
+            let Ok(text) = text else {
+                if !before.is_empty() {
+                    // (It does not come up by itself: as a person would, who is told how to put the copy back.)
+                    let said = world.open(&world.at(name)).said;
+                    let sum = said.split_once("ws baseline put-back ").map(|(_, rest)| rest.chars().take_while(char::is_ascii_hexdigit).collect::<String>());
+                    lines.push(format!("the registry was gone for 3 seconds: {}", clean(&said)));
+                    if let Some(sum) = sum {
+                        let like = world.command("");
+                        let mut run = Command::new(like.get_program());
+                        run.args(["baseline", "put-back", &sum]).env_clear().stdin(Stdio::null());
+                        for (key, value) in like.get_envs() {
+                            run.env(key, value.unwrap());
+                        }
+                        put_back += u32::from(run.output().unwrap().status.success());
+                    }
+                }
+                continue;
+            };
+            match entries_of(&text) {
+                Err(why) => {
+                    lost += 1;
+                    lines.push(why);
+                }
+                Ok(entries) => {
+                    let gone: Vec<&String> = before.keys().filter(|name| !entries.iter().any(|(n, path, _)| short(n) == **name && *path == world.at(name))).collect();
+                    if !gone.is_empty() {
+                        lost += gone.len();
+                        anew += 1;
+                        lines.push(format!("{} of {} entries of before are not in the registry ({} are): {gone:?}", gone.len(), before.len(), entries.len()));
+                        known.lock().unwrap().retain(|name, _| !gone.contains(&name));
+                    }
+                }
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    let refused = refused.into_inner().unwrap();
+    for line in lines.iter().take(8) {
+        println!("  {line}");
+    }
+    for line in refused.iter().take(4) {
+        println!("  the other one was refused: {line}");
+    }
+    let left = left_in(&world.state);
+    println!(
+        "     {}: {tried} started, {killed} of them ended by us; the registry was not found right after it {not_at_once} times, {with_copy} of them with a file beside it; \
+         {lost} entries lost in {anew} times; put back {put_back} times; the other ws was refused {} times; {} files left beside it at the end; {} directories known to be recorded",
+        world.program,
+        refused.len(),
+        left.len(),
+        known.lock().unwrap().len(),
+    );
+    true
 }
 
 fn main() {
@@ -503,10 +731,8 @@ fn main() {
     let is_good = match words[0].as_str() {
         "both" => both(&words[1..]),
         "grab" => grab(&words[1..]),
-        "killed" => {
-            killed(&words[1..]);
-            true
-        }
+        "killed" => killed(&words[1..]),
+        "ended" => ended(&words[1..]),
         other => panic!("{other}?"),
     };
     std::process::exit(i32::from(!is_good));

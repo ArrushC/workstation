@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_deploys_no_copy_of_a_private_file
+--- a/crates/ws/src/commands.rs
++++ b/crates/ws/src/commands.rs
+@@ -24,7 +24,7 @@
+     let words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
+     let (flags, asked): (Vec<_>, Vec<_>) = words.partition(|arg| arg.starts_with('-'));
+     // (mise takes `--apply=true` too.)
+-    let applies = |arg: &String| arg.starts_with("--apply");
++    let applies = |arg: &String| arg == "--apply";
+     let so = "nothing was changed";
+     // (Each by itself: their values are not among them any more.)
+     let why_not = |arg: &String| apply::refused_argument(&[arg.into()]);

@@ -1,8 +1,8 @@
 # noticed-by: interrupted_index nor_are_those_that_a_link_led_there_or_beside_a_local_edit
 --- a/crates/ws/src/dotfiles/apply.rs
 +++ b/crates/ws/src/dotfiles/apply.rs
-@@ -320,7 +320,7 @@
-         return last_look(false, &found.seen);
+@@ -323,7 +323,7 @@
+         return last_look(false, [&found.seen; 2]);
      }
      // (What would be disclosed is not shown, asked about or copied first.)
 -    if reconcile::discloses(&found.seen, "nothing applied") || !confirm(&found.risky, &home) {

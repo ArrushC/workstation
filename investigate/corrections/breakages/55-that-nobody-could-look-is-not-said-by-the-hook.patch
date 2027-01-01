@@ -5,8 +5,8 @@
          (Err(why), Some(set)) => {
              term::warn(&format!(
                  "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \
--                 here: a local edit that nothing else has a copy of would be lost, and private files may be deployed."
-+                 here: a local edit that nothing else has a copy of would be lost."
+-                 here: a local edit that nothing else has may be lost, and private files from outside the checkout deployed."
++                 here: a local edit that nothing else has may be lost."
              ));
              0
          }

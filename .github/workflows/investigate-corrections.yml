@@ -92,6 +92,27 @@ jobs:
           cache: false
       - run: cargo test --workspace --locked --no-fail-fast
 
+  # T7 of registry_lock.rs saw the registry missing for one read in the pull request's own CI. The same test, unchanged, many
+  # times, with ws 0.3.0, with the program before the last corrections, and with the one here. It measures; it judges nothing.
+  busy:
+    if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[wsl only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Line endings as they were committed
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: A busy writer, 25 times with each of three programs
+        shell: bash
+        run: bash investigate/corrections/busy.sh 25
+
   # Each deliberate breakage that only Windows can notice, or that Windows has to notice too.
   breakages:
     needs: stage
@@ -118,7 +139,7 @@ jobs:
   wsl:
     if: ${{ !contains(github.event.head_commit.message, '[endpoint only]') && !contains(github.event.head_commit.message, '[breakages only]') }}
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - name: Line endings as they were committed
         shell: bash
@@ -192,20 +213,20 @@ jobs:
           WS_BUILD_COMMIT="${BEFORE::12}" cargo build --release --locked -p ws --bin ws --target "$target"
           cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-last"
           ls -l "$RUNNER_TEMP/linux"
-      # (A trial, which is in no pull request: what would have to change so that a copy says what was there, should ws be
-      # ended while it waits.)
-      - name: The same program with the change that is only tried
+      # (The pull request's last program before the correction of what is beside a file while it is waited for.)
+      - name: ws as it was when it waited with nothing beside the file
         shell: bash
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          BEFORE: adaf4e3b57e16accf71d1074594958b49a12d404
         run: |
           target=x86_64-unknown-linux-musl
-          mkdir -p "$RUNNER_TEMP/trial"
-          git archive HEAD .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml investigate/corrections/trial | (cd "$RUNNER_TEMP/trial" && tar -xf -)
-          cd "$RUNNER_TEMP/trial"
-          patch -p1 --fuzz=0 <investigate/corrections/trial/a-copy-while-it-is-waited-for.patch
-          WS_BUILD_COMMIT="${GITHUB_SHA::12}" cargo build --release --locked -p ws --bin ws --target "$target"
-          cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-trial"
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p "$RUNNER_TEMP/k1"
+          git archive "$BEFORE" .cargo Cargo.lock Cargo.toml crates rust-toolchain.toml | (cd "$RUNNER_TEMP/k1" && tar -xf -)
+          cd "$RUNNER_TEMP/k1"
+          WS_BUILD_COMMIT="${BEFORE::12}" cargo build --release --locked -p ws --bin ws --target "$target"
+          cp "crates/target/$target/release/ws" "$RUNNER_TEMP/linux/ws-k1"
           ls -l "$RUNNER_TEMP/linux"
       - name: In a WSL distribution of its own
         shell: pwsh

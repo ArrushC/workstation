@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_takes_no_other_source_or_configuration
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -214,7 +214,7 @@
+         if arg.starts_with("--") {
+             let name = arg.split('=').next().unwrap_or_default();
+             // (The old name of `--env`, which no help shows, and another source, which only `dot edit` takes.)
+-            if NOT_PASSED_ON.contains(&name) || matches!(name, "--profile" | "--source") {
++            if NOT_PASSED_ON.contains(&name) || matches!(name, "--profile") {
+                 return Some(format!("{name} {WHY}"));
+             }
+             value_next = TAKES_A_VALUE.contains(&name) && !arg.contains('=');

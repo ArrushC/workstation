@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index what_only_looks_like_a_copy_stops_nothing
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1302,7 +1302,7 @@
+         let mut dirs = path.ancestors().skip(1).filter_map(Path::file_name);
+         // (A stored content that cannot be read now is known by its name alone, and so it is in the directory where a
+         // store has them: git can have changed its line ends.)
+-        let is_kept = path.with_file_name("").ends_with("dotfiles/blobs") || digest.is_empty();
++        let is_kept = path.with_file_name("").ends_with("blobs") || digest.is_empty();
+         let is_stored = name == digest.as_str() || is_kept && is_sha(&name);
+         is_stored || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
+     };

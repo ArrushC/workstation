@@ -1,0 +1,13 @@
+# noticed-by: interrupted_index no_variable_lets_private_files_out_where_the_check_cannot_run
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
+--- a/crates/ws/src/dotfiles/hook.rs
++++ b/crates/ws/src/dotfiles/hook.rs
+@@ -211,7 +211,7 @@
+         (Err(why), Some(set)) => {
+             term::warn(&format!(
+                 "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \
+-                 here: a local edit that nothing else has may be lost, and private files from outside the checkout deployed."
++                 here: a local edit that nothing else has may be lost, and private files may be deployed."
+             ));
+             0
+         }

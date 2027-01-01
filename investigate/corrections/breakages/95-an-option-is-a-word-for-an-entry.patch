@@ -1,0 +1,20 @@
+# noticed-by: interrupted_index an_edit_that_applies_is_looked_at_however_the_target_is_spelled
+--- a/crates/ws/src/commands.rs
++++ b/crates/ws/src/commands.rs
+@@ -22,12 +22,13 @@
+     let only_looks = args.iter().take_while(|arg| *arg != "--").any(looks);
+     let changes = matches!(command, "edit" | "record") && !only_looks;
+     let words = args.iter().map(|arg| arg.to_string_lossy().into_owned());
+-    let (flags, asked): (Vec<_>, Vec<_>) = words.partition(|arg| arg.starts_with('-'));
++    let asked: Vec<_> = words.collect();
++    let flags: Vec<_> = asked.iter().filter(|arg| arg.starts_with('-')).collect();
+     // (mise takes `--apply=true` too.)
+-    let applies = |arg: &String| arg.starts_with("--apply");
++    let applies = |arg: &&String| arg.starts_with("--apply");
+     let so = "nothing was changed";
+     // (Each by itself: their values are not among them any more.)
+-    let why_not = |arg: &String| apply::refused_argument(&[arg.into()]);
++    let why_not = |arg: &&String| apply::refused_argument(&[(*arg).into()]);
+     let fails = |why| term::fail(&format!("{so}: {why} Leave it out, or --apply."));
+     let refused = || flags.iter().find_map(why_not).map(fails).is_some();
+     let discloses = || reconcile::discloses(&reconcile::sources(&asked), so);

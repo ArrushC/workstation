@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_deploys_no_copy_of_a_private_file
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1339,7 +1339,7 @@
+     let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
+     let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
+     let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
+-    let more = left.len() < asked.len().max(1);
++    let more = left.is_empty();
+     left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
+     let mut seen = Vec::new();
+     while let Some(path) = left.pop_last() {

@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_takes_no_other_source_or_configuration
+--- a/crates/ws/src/commands.rs
++++ b/crates/ws/src/commands.rs
+@@ -29,7 +29,7 @@
+     // (Each by itself: their values are not among them any more.)
+     let why_not = |arg: &String| apply::refused_argument(&[arg.into()]);
+     let fails = |why| term::fail(&format!("{so}: {why} Leave it out, or --apply."));
+-    let refused = || flags.iter().find_map(why_not).map(fails).is_some();
++    let refused = || flags.iter().next().and_then(why_not).map(fails).is_some();
+     let discloses = || reconcile::discloses(&reconcile::sources(&asked), so);
+     if changes && (store::refuses(so) || flags.iter().any(applies) && (refused() || discloses())) {
+         return ExitCode::FAILURE;

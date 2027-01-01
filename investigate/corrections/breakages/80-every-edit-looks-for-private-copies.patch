@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_deploys_no_copy_of_a_private_file
+--- a/crates/ws/src/commands.rs
++++ b/crates/ws/src/commands.rs
+@@ -31,7 +31,7 @@
+     let fails = |why| term::fail(&format!("{so}: {why} Leave it out, or --apply."));
+     let refused = || flags.iter().find_map(why_not).map(fails).is_some();
+     let discloses = || reconcile::discloses(&reconcile::sources(&asked), so);
+-    if changes && (store::refuses(so) || flags.iter().any(applies) && (refused() || discloses())) {
++    if changes && (store::refuses(so) || (flags.iter().any(applies) || true) && (refused() || discloses())) {
+         return ExitCode::FAILURE;
+     }
+     let mise: &[&str] = match command {

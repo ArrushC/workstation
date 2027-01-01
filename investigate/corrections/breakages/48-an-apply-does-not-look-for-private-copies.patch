@@ -1,11 +1,11 @@
 # noticed-by: interrupted_index copies_of_private_files_that_an_older_ws_left_are_not_deployed
 --- a/crates/ws/src/dotfiles/apply.rs
 +++ b/crates/ws/src/dotfiles/apply.rs
-@@ -393,7 +393,7 @@
- /// could not run). Since the check read them it had templates rendered, and what a person saved then may be
- /// in no copy.
- fn last_look(backed_up: bool, seen: &[(PathBuf, fs::Fingerprint)]) -> Decision {
--    if store::refuses("nothing applied") || reconcile::discloses(seen, "nothing applied") {
+@@ -396,7 +396,7 @@
+ /// the check could not run). Since the check read them it had templates rendered, and what a person saved then may
+ /// be in no copy.
+ fn last_look(backed_up: bool, [deployed, seen]: [&[(PathBuf, fs::Fingerprint)]; 2]) -> Decision {
+-    if store::refuses("nothing applied") || reconcile::discloses(deployed, "nothing applied") {
 +    if store::refuses("nothing applied") {
          return Decision::Stop;
      }

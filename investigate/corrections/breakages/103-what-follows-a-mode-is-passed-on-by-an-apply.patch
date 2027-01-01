@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_apply_takes_no_other_configuration_by_its_old_name
+--- a/crates/ws/src/dotfiles/apply.rs
++++ b/crates/ws/src/dotfiles/apply.rs
+@@ -225,7 +225,7 @@
+                     'C' | 'E' | 'P' | 's' => return Some(format!("-{letter} {WHY}")),
+                     'j' | 'm' => {
+                         // (`bootstrap` has no `m`: what follows it there is looked at.)
+-                        value_next = letter == 'j' && at + 1 == arg.len();
++                        value_next = at + 1 == arg.len();
+                         break;
+                     }
+                     _ => {}

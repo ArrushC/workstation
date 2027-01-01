@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_source_outside_the_checkout_is_looked_at_where_mise_names_it
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1338,7 +1338,7 @@
+     let copied = |it: &&Value| !matches!(it["mode"].as_str(), Some("symlink" | "symlink-each"));
+     let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
+     let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
+-    let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
++    let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).filter(|it| it.starts_with(&repo)).collect();
+     let more = left.len() < asked.len().max(1);
+     left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
+     let mut seen = Vec::new();

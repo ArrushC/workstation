@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index a_reconcile_deploys_no_copy_of_a_private_file
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -603,7 +603,7 @@
+         return false;
+     }
+     let deploys = p.mise_apply.is_some() || p.writes.iter().any(|w| !w.repo_side);
+-    if deploys && discloses(&item.seen, "nothing written") {
++    if false && deploys {
+         return false;
+     }
+     let link = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_symlink());

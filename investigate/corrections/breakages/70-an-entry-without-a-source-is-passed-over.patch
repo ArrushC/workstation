@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index where_mise_does_not_say_what_it_manages_all_of_the_checkout_is_looked_at
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1337,7 +1337,7 @@
+     let doc = model::status().inspect_err(says).unwrap_or_default();
+     let copied = |it: &&Value| !matches!(it["mode"].as_str(), Some("symlink" | "symlink-each"));
+     let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
+-    let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
++    let source = |file| named(file, "source").unwrap_or_default();
+     let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
+     let more = left.len() < asked.len().max(1);
+     left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));

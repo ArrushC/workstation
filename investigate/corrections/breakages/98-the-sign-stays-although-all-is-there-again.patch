@@ -1,0 +1,12 @@
+# noticed-by: lib core::fs::tests::what_stood_for_a_file_goes_once_it_is_there
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -362,8 +362,6 @@
+         // (Also where a failure was reported: a network can lose the answer.)
+         _ if temp.is_in_place(&now, data) => {
+             spare.iter().for_each(discard);
+-            // (What an earlier one said with an empty file, as below, is over.)
+-            let _ = seen(&sign, 0).map(|it| it.map(|_| std::fs::remove_file(&sign)));
+             return Ok(true);
+         }
+         // (What cannot be read is not called changed. And this one had the place: another file that

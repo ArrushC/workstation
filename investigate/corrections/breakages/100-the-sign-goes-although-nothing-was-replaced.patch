@@ -1,0 +1,11 @@
+# noticed-by: lib core::fs::tests::what_stood_for_a_file_goes_once_it_is_there
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -314,6 +314,7 @@
+     // (Before the last look: a disk of Windows takes a while to say it.)
+     let to = in_full(path)?;
+     let mut temp = write_temp(by, path, data, mode)?;
++    let _ = std::fs::remove_file(by.join(temp_start(path) + "0"));
+     let ended = if still() {
+         rename_over(&temp, &to, was, still)
+     } else if (was_there || was.is_some()) && is_gone(path) {

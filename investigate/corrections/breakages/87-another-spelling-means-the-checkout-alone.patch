@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index an_edit_that_applies_is_looked_at_however_the_target_is_spelled
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1340,7 +1340,7 @@
+     let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
+     let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();
+     let more = left.len() < asked.len().max(1);
+-    left.extend(files().map(source).chain([repo.clone()]).filter(|_| more));
++    left.extend([repo.clone()].into_iter().filter(|_| more));
+     let mut seen = Vec::new();
+     while let Some(path) = left.pop_last() {
+         if let Ok(all) = std::fs::read_dir(&path) {

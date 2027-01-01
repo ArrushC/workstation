@@ -1,0 +1,12 @@
+# noticed-by: lib core::fs::tests::what_stood_for_a_file_goes_once_it_is_there
+--- a/crates/ws/src/core/fs.rs
++++ b/crates/ws/src/core/fs.rs
+@@ -356,7 +356,7 @@
+         std::thread::sleep(A_MOMENT);
+     }
+     let now = seen(path, most);
+-    let sign = aside.join(temp_start(path) + "0");
++    let sign = by.join(temp_start(path) + "0");
+     let say = |spare: &Temp| term::warn(&format!("{}: {KEPT}", spare.path.display()));
+     let error = match &ended {
+         // (Also where a failure was reported: a network can lose the answer.)

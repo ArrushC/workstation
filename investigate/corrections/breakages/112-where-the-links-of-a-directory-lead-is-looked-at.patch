@@ -1,0 +1,12 @@
+# noticed-by: interrupted_index what_a_link_leads_to_is_no_source
+--- a/crates/ws/src/dotfiles/reconcile.rs
++++ b/crates/ws/src/dotfiles/reconcile.rs
+@@ -1335,7 +1335,7 @@
+     let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+     let says = |why: &String| term::warn(&format!("mise may deploy private files unseen ({why})"));
+     let doc = model::status().inspect_err(says).unwrap_or_default();
+-    let copied = |it: &&Value| !matches!(it["mode"].as_str(), Some("symlink" | "symlink-each"));
++    let copied = |it: &&Value| !matches!(it["mode"].as_str(), Some("symlink"));
+     let files = || doc["files"].as_array().into_iter().flatten().filter(copied);
+     let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
+     let mut left: std::collections::BTreeSet<_> = files().filter(is_asked).map(source).collect();

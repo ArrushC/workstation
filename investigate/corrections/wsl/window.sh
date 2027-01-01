@@ -5,11 +5,12 @@
 # finds none, and `omega` is a part of the other one's name. Which of the two is opened, recorded or gets a note then, with
 # the pull request's program before the correction (`ws-before`) and with the corrected one (`ws`)?
 # And with two `ws` that write all the time: what is in the registry after each of them (`pair`)? There `ws-last` is the pull
-# request's program that called some writes failures that were none.
+# request's program that called some writes failures that were none, and `ws-k1` the one that waits for what it cannot
+# find, and has nothing beside it meanwhile.
 set -u
 W=$1 programs=$2 R=$3 version=$4 failed=0 n=0 seen=0
 mkdir -p "$R/bin" "$W/fake" "$W/temp" "$W/config" "$W/home/projects/omega-two/.git" "$W/elsewhere/omega/.git" "$W/home/.config/mise"
-for one in ws ws-before ws-last ws-trial ws-0.3.0 holder held pair; do cp "$programs/$one" "$R/bin/$one"; done
+for one in ws ws-before ws-last ws-k1 ws-0.3.0 holder held pair; do cp "$programs/$one" "$R/bin/$one"; done
 cp "$programs/wsfake" "$R/bin/mise"
 chmod 755 "$R"/bin/*
 uname -r
@@ -135,15 +136,39 @@ fi
 grab linux ws-last 3000 as-ever
 grab linux ws 3000 as-ever
 
-echo "== the same, and that ws is killed while it waits: what does the next one find? (it only says so)"
+echo "== the same with the registry and with the baseline index, and that ws is killed while it waits: what is there then?"
+# (For the index: a dotfile directory that mise manages, as in inside.sh.)
+mkdir -p "$W/home/d" "$W/home/.config/mise/dotfiles/d"
+printf '[dotfiles]\n' >"$W/home/.config/mise/config.toml"
+printf '{"files":[{"target":"~/d","source":"%s","mode":"copy","state":"differs","origin":{"config":"%s","config_root":"%s","source":"%s"}}],"edits":[],"history":{}}' \
+  "$W/home/.config/mise/dotfiles/d" "$W/home/.config/mise/config.toml" "$W/home" "$W/home/.config/mise/dotfiles/d" >"$W/fake/status.json"
+printf 'dot status --json\tstatus.json\t0\n' >"$W/fake/mise.rules"
 for disk in windows linux; do
   at=$W
   [ $disk = windows ] || at=$R
   echo "     disk of $disk"
-  for program in ws-0.3.0 ws-last ws ws-trial; do "$R/bin/pair" killed "$R/bin" $program "$W" "$at/killed-$program" 4000 || failed=$((failed + 1)); done
+  for what in registry index; do
+    for program in ws-0.3.0 ws-last ws-k1 ws; do
+      # (Where the file is found all the time there is nothing to wait for, and nothing beside it.)
+      case "$version $disk $program $what" in
+      "2 windows ws "*) expected=kept ;;
+      "2 windows ws-k1 registry") expected=lost ;;
+      *" ws "*) expected=found ;;
+      *) expected=any ;;
+      esac
+      "$R/bin/pair" killed "$R/bin" $program "$W" "$at/killed-$what-$program" 4000 $what $expected || failed=$((failed + 1))
+    done
+  done
 done
-echo "     disk of windows, two ws at once with ws-trial"
-both windows ws-trial 60 1
+
+echo "== one ws writes all the time, and another one is ended at any moment of its work (it only says what it saw)"
+for disk in windows linux; do
+  at=$W seconds=10
+  [ $disk = windows ] || at=$R
+  [ "$version $disk" != "2 windows" ] || seconds=90
+  echo "     disk of $disk, $seconds seconds each"
+  for program in ws-0.3.0 ws-k1 ws; do "$R/bin/pair" ended "$R/bin" $program "$W" "$at/ended-$program" $seconds || failed=$((failed + 1)); done
+done
 
 echo "== ws claude-settings with made-up settings, the home on that disk (it only says what it sees)"
 for disk in windows linux; do

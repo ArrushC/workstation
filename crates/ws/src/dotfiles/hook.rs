@@ -19,7 +19,9 @@
 //!   (`store::refuses`; `record` records nothing then);
 //! - copies of private files that mise would deploy (`reconcile::discloses`): then nothing is backed
 //!   up either. For that the check is made also where a caller took the copies. Where it cannot be
-//!   made, and a variable lets the apply go ahead, that is said, and what may follow.
+//!   made, they are looked for all the same before a variable lets the apply go ahead: in the sources
+//!   that mise names, or in all of the checkout where it names none (`reconcile::sources`). A source
+//!   outside the checkout that mise does not name is not found, and that is said.
 //!
 //! The exit status is decided before anything is printed, and printing never changes it: a
 //! message that cannot be written (a full disk, which is also a likely reason for a backup to
@@ -72,11 +74,8 @@ pub fn main(args: &[OsString], refusal: Option<String>) -> ExitCode {
         // again when it is done: what it looks at takes a while.
         let stops = || store::refuses(STOPPED);
         move || match what.as_str() {
-            "snapshot" if stops() => STOP_APPLY,
-            "snapshot" => match snapshot(refusal) {
-                0 if stops() => STOP_APPLY,
-                code => code,
-            },
+            "snapshot" if stops() || snapshot(refusal.clone()) != 0 || stops() => STOP_APPLY,
+            "snapshot" => 0,
             "record" => record(refusal),
             "status" => status(refusal),
             // (Whichever release the checkout pins: an update to it is stopped until this is done.)
@@ -208,10 +207,11 @@ fn snapshot(refusal: Option<String>) -> u8 {
     match (checked, set) {
         (Ok(found), _) if found.discloses => STOP_APPLY,
         (Ok(_), _) if is_backed_up => 0,
+        (Err(_), Some(_)) if reconcile::discloses(&reconcile::sources(&[]), STOPPED) => STOP_APPLY,
         (Err(why), Some(set)) => {
             term::warn(&format!(
                 "the pre-apply check couldn't run: {why}. {set}=1 is set, so the apply goes ahead without a backup made \
-                 here: a local edit that nothing else has a copy of would be lost, and private files may be deployed."
+                 here: a local edit that nothing else has may be lost, and private files from outside the checkout deployed."
             ));
             0
         }
