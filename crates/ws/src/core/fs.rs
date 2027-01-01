@@ -1554,6 +1554,9 @@ mod tests {
             } else {
                 assert!(said.contains("nor to be written again"), "{how}: {said}");
                 assert_eq!(left, Vec::<PathBuf>::new(), "{how}");
+                // (Nor is anything put where the link leads.)
+                let elsewhere = std::fs::read_dir(dir.join("elsewhere"));
+                assert_eq!(elsewhere.map_or(0, Iterator::count), 0, "{how}");
             }
             // (It comes up after all: nothing has touched it.)
             assert!(is_gone(&to) && left_beside(&to).unwrap().is_empty());
@@ -1567,24 +1570,52 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_copy_that_stays_is_named() {
+        use std::os::unix::fs::PermissionsExt;
         const NAME: &str = "core::fs::tests::a_copy_that_stays_is_named";
+        let allow = |dir: &Path, mode| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
         if let Some(to) = std::env::var_os("WS_TEST_STAYS").map(PathBuf::from) {
             hide(&to, 200, |_, to| std::fs::write(to, b"theirs").unwrap());
             return atomic_write(&to, b"ours", None).unwrap();
         }
-        if let Some(to) = std::env::var_os("WS_TEST_REMOVED").map(PathBuf::from) {
+        if let Some(to) = std::env::var_os("WS_TEST_CLOSED").map(PathBuf::from) {
+            hide(&to, 0, |_, _| ());
+            let dir = to.parent().unwrap().to_path_buf();
+            cut_short::at("waited for", move || allow(&dir, 0o000));
+            return atomic_write(&to, b"ours", None).unwrap();
+        }
+        for (variable, is_changed) in [("WS_TEST_REMOVED", false), ("WS_TEST_CHANGED", true)] {
+            let Some(to) = std::env::var_os(variable).map(PathBuf::from) else {
+                continue;
+            };
             hide(&to, 0, |_, _| ());
             let at = to.clone();
             cut_short::at("waited for", move || {
                 for copy in left_beside(&at).unwrap() {
-                    std::fs::remove_file(copy).unwrap();
+                    if is_changed {
+                        std::fs::write(copy, b"o").unwrap();
+                    } else {
+                        std::fs::remove_file(copy).unwrap();
+                    }
                 }
                 std::fs::write(at, b"theirs").unwrap();
             });
             return atomic_write(&to, b"ours", None).unwrap();
         }
-        for (variable, how_many) in [("WS_TEST_STAYS", 1), ("WS_TEST_REMOVED", 0)] {
+        // (Nobody can tell what has the name where its directory is closed meanwhile: then the copy is named as well.
+        // One that somebody has changed is no copy of what was written any more.)
+        for (variable, how_many) in [
+            ("WS_TEST_STAYS", 1),
+            ("WS_TEST_REMOVED", 0),
+            ("WS_TEST_CHANGED", 0),
+            ("WS_TEST_CLOSED", 1),
+        ] {
             let dir = scratch("named");
+            let is_closed = variable == "WS_TEST_CLOSED";
+            if is_closed && reads_anything(&dir) {
+                continue;
+            }
             let to = dir.join("index");
             std::fs::write(&to, b"before").unwrap();
             let ended = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1594,12 +1625,18 @@ mod tests {
                 .output()
                 .unwrap();
             let said = String::from_utf8_lossy(&ended.stderr);
+            allow(&dir, 0o700);
             assert!(ended.status.success(), "{said}");
-            assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+            if is_closed {
+                assert_eq!(std::fs::read(dir.join("away")).unwrap(), b"ours");
+            } else {
+                assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+            }
             let left = left_beside(&to).unwrap();
-            assert_eq!(left.len(), how_many, "{said}");
-            for copy in &left {
-                assert_eq!(std::fs::read(copy).unwrap(), b"ours");
+            let is_ours = |path: &&PathBuf| std::fs::read(path).unwrap() == b"ours";
+            let ours: Vec<_> = left.iter().filter(is_ours).collect();
+            assert_eq!(ours.len(), how_many, "{said}");
+            for copy in ours {
                 assert!(said.contains(&copy.display().to_string()), "{said}");
             }
             assert_eq!(said.contains("is kept"), how_many == 1, "{said}");
@@ -1633,6 +1670,211 @@ mod tests {
             assert_eq!(ours.len(), 1, "{how}: {left:?}: {said}");
             let kept = format!("kept: {}", ours[0].display());
             assert!(said.contains(&kept), "{how}: {said}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// What has the name of the copy is a link or a directory by then: that ends the wait, as its removal does, and
+    /// another one is made and named. Or it cannot be read from then on, and is that very file: it is waited for to the
+    /// end, and that one is named, for what is in it may be needed.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_no_copy_any_more_is_not_called_one() {
+        for how in ["a link", "a directory", "closed for good"] {
+            let dir = scratch(&format!("no-copy-any-more-{}", how.replace(' ', "-")));
+            if how == "closed for good" && reads_anything(&dir) {
+                continue;
+            }
+            let to = dir.join("index");
+            std::fs::write(&to, b"before").unwrap();
+            hide(&to, 0, |_, _| ());
+            let (at, aside) = (to.clone(), dir.join("the-first-copy"));
+            let first = std::rc::Rc::new(std::cell::RefCell::new(PathBuf::new()));
+            let seen = first.clone();
+            cut_short::at("waited for", move || {
+                let copy = left_beside(&at).unwrap().remove(0);
+                if how == "closed for good" {
+                    close_to_readers(&copy, &Held::default());
+                } else {
+                    std::fs::rename(&copy, &aside).unwrap();
+                }
+                match how {
+                    "a link" => std::os::unix::fs::symlink(&aside, &copy).unwrap(),
+                    "a directory" => std::fs::create_dir(&copy).unwrap(),
+                    _ => {}
+                }
+                seen.replace(copy);
+            });
+            let said = atomic_write(&to, b"ours", None).unwrap_err().to_string();
+            let waited = cut_short::WAITED.get();
+            assert_eq!(waited > 1, how == "closed for good", "{how}: {waited}");
+            let others = left_beside(&to).unwrap().into_iter();
+            let others: Vec<_> = others.filter(|path| *path != *first.borrow()).collect();
+            let first = first.take();
+            assert!(!is_gone(&first), "{how}: it is not ours to remove");
+            let named = if how == "closed for good" {
+                assert_eq!(others, Vec::<PathBuf>::new(), "{said}");
+                assert_eq!(read_after_all(&first, &Held::default()).unwrap(), b"ours");
+                &first
+            } else {
+                assert_eq!(others.len(), 1, "{how}: {said}");
+                assert_eq!(std::fs::read(&others[0]).unwrap(), b"ours", "{how}");
+                &others[0]
+            };
+            let kept = format!("kept: {}", named.display());
+            assert!(said.contains(&kept), "{how}: {said}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// What is hidden can be found by the name that it had before it was renamed. It is the new file itself, which comes
+    /// up under its own name once nothing holds it: it is not removed as one that is left over, nor is it said to be
+    /// kept under that name; and where no copy of it can be made, something says all the same that it was there.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_hidden_is_not_removed_by_its_first_name() {
+        for has_room in [true, false] {
+            let dir = scratch(&format!("first-name-{has_room}"));
+            let to = dir.join("index");
+            std::fs::write(&to, b"before").unwrap();
+            let first = std::rc::Rc::new(std::cell::RefCell::new(PathBuf::new()));
+            let (at, seen) = (to.clone(), first.clone());
+            cut_short::at("to be renamed", move || {
+                seen.replace(left_beside(&at).unwrap().remove(0));
+            });
+            let (at, by, seen) = (to.clone(), dir.clone(), first.clone());
+            cut_short::at("has its name", move || {
+                std::fs::rename(&at, &*seen.borrow()).unwrap();
+                if !has_room {
+                    cut_short::fill_up(Some(&by));
+                }
+            });
+            let said = atomic_write(&to, b"ours", None).unwrap_err().to_string();
+            cut_short::fill_up(None);
+            let first = first.take();
+            assert!(is_gone(&to), "{said}");
+            assert!(!is_gone(&first), "it was removed: {said}");
+            assert_eq!(std::fs::read(&first).unwrap(), b"ours", "{said}");
+            let kept = format!("kept: {}", first.display());
+            assert!(!said.contains(&kept), "{said}");
+            let others = left_beside(&to).unwrap().into_iter();
+            let others: Vec<_> = others.filter(|path| *path != first).collect();
+            assert_eq!(others.len(), 1, "{said}");
+            let holds = std::fs::read(&others[0]).unwrap();
+            if has_room {
+                assert_eq!(holds, b"ours");
+                let kept = format!("kept: {}", others[0].display());
+                assert!(said.contains(&kept), "{said}");
+            } else {
+                assert_eq!(holds, b"", "{said}");
+                assert!(said.contains("nor to be written again"), "{said}");
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// The empty file that says that something was there goes with the next replacement that is read at its place: by then
+    /// it is there again. Nothing else that has that name is touched.
+    #[test]
+    fn what_stood_for_a_file_goes_once_it_is_there() {
+        let dir = scratch("stood-for");
+        let (to, sign) = (dir.join("index"), dir.join(".index.ws-tmp-0"));
+        std::fs::write(&to, b"before").unwrap();
+        std::fs::write(&sign, b"").unwrap();
+        assert!(!atomic_write_if(&to, b"ours", None, &mut || false).unwrap());
+        assert!(!is_gone(&sign), "nothing was replaced");
+        atomic_write(&to, b"ours", None).unwrap();
+        assert!(is_gone(&sign));
+        assert_eq!(std::fs::read(&to).unwrap(), b"ours");
+        std::fs::write(&sign, b"a person's").unwrap();
+        atomic_write(&to, b"ours again", None).unwrap();
+        assert_eq!(std::fs::read(&sign).unwrap(), b"a person's");
+        std::fs::remove_file(&sign).unwrap();
+        std::fs::create_dir(&sign).unwrap();
+        atomic_write(&to, b"and again", None).unwrap();
+        assert!(sign.is_dir());
+        assert_eq!(std::fs::read(&to).unwrap(), b"and again");
+        // (Beside a file whose copies have a directory of their own none is ever put, so one that is there is no sign.)
+        std::fs::remove_dir(&sign).unwrap();
+        std::fs::write(&sign, b"").unwrap();
+        let by = [&*dir, &dir.join("kept")];
+        assert!(replace(by, &to, b"ours", None, true, &mut || true).unwrap());
+        assert!(!is_gone(&sign));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// That the copy cannot be read for a moment, as another program has it or its disk says an error, is no sign that it
+    /// is gone: the file is waited for all the same, and it comes up. So it is where that moment is over right after the
+    /// copy was looked at.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_cannot_be_read_for_a_moment_ends_no_wait() {
+        let dir = scratch("unread-copy");
+        if reads_anything(&dir) {
+            return;
+        }
+        let to = dir.join("index");
+        for is_short in [false, true] {
+            std::fs::write(&to, b"before").unwrap();
+            hide(&to, 200, |away, to| std::fs::rename(away, to).unwrap());
+            let at = to.clone();
+            cut_short::at("waited for", move || {
+                let copy = left_beside(&at).unwrap().remove(0);
+                close_to_readers(&copy, &Held::default());
+                if is_short {
+                    let open = move || drop(read_after_all(&copy, &Held::default()));
+                    cut_short::at("unread", open);
+                }
+            });
+            let ended = atomic_write_if(&to, b"ours", None, &mut || true);
+            assert!(ended.unwrap(), "short: {is_short}");
+            assert!((2..=100).contains(&cut_short::WAITED.get()));
+            assert_eq!(std::fs::read(&to).unwrap(), b"ours");
+            assert_eq!(left_beside(&to).unwrap(), Vec::<PathBuf>::new());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An empty file says that something was there only where nothing else does: not where the file has its name, though
+    /// with other bytes, nor where the new one still has its own. That one is named then, and it is whole.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_says_that_something_was_lost_where_it_is_there() {
+        for is_there in [true, false] {
+            let dir = scratch(&format!("not-lost-{is_there}"));
+            let to = dir.join("index");
+            std::fs::write(&to, b"before").unwrap();
+            let (at, by) = (to.clone(), dir.clone());
+            if is_there {
+                cut_short::at("has its name", move || {
+                    std::fs::write(&at, b"theirs").unwrap();
+                    cut_short::fill_up(Some(&by));
+                });
+            } else {
+                // (No file gets the name of a directory, and the directory is gone when it is looked at.)
+                cut_short::at("to be renamed", move || {
+                    std::fs::remove_file(&at).unwrap();
+                    std::fs::create_dir(&at).unwrap();
+                    cut_short::fill_up(Some(&by));
+                });
+                let at = to.clone();
+                cut_short::at("to be looked at", move || {
+                    std::fs::remove_dir(&at).unwrap();
+                });
+            }
+            let said = atomic_write(&to, b"ours", None).unwrap_err().to_string();
+            cut_short::fill_up(None);
+            assert_eq!(!is_gone(&to), is_there, "{said}");
+            let left = left_beside(&to).unwrap();
+            let all: Vec<_> = left.iter().map(|it| std::fs::read(it).unwrap()).collect();
+            if is_there {
+                assert_eq!(all, Vec::<Vec<u8>>::new(), "{said}");
+                assert!(said.contains("nor to be written again"), "{said}");
+            } else {
+                assert_eq!(all, [b"ours"], "{said}");
+                let kept = format!("kept: {}", left[0].display());
+                assert!(said.contains(&kept), "{said}");
+            }
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
@@ -1684,14 +1926,27 @@ mod tests {
             let new = std::fs::read(root.join("away")).unwrap();
             let ended = add_entry(what, &root, 5);
             assert!(is_gone(&to), "{what}: another one was begun");
-            assert!(ended.is_err(), "{what}");
+            let said = ended.unwrap_err();
+            if what == "index" {
+                let store = crate::dotfiles::store::Store::open(&root, "/h");
+                let state = store.state();
+                let is_told = matches!(state, crate::dotfiles::store::IndexState::Interrupted(_));
+                assert!(is_told, "{}", store.problem());
+            } else {
+                let is_told = said.contains("look again first: it may only be hidden");
+                assert!(is_told && said.contains("an empty file"), "{said}");
+            }
             let left = left_beside(&to).unwrap();
             let sizes: Vec<_> = left.iter().map(|it| it.metadata().unwrap().len()).collect();
             assert_eq!(sizes, [0], "{what}: {left:?}");
+            // (A name that no file had: what was renamed can be found by its old one as long as it is hidden.)
+            let name = left[0].file_name().unwrap().to_str().unwrap();
+            assert!(name.ends_with(".ws-tmp-0"), "{name}");
             // (It comes up after all.)
             std::fs::rename(root.join("away"), &to).unwrap();
             assert_eq!(std::fs::read(&to).unwrap(), new);
             add_entry(what, &root, 5).unwrap();
+            assert_eq!(left_beside(&to).unwrap(), Vec::<PathBuf>::new(), "{what}");
             let all = std::fs::read_to_string(&to).unwrap();
             for n in 0..6 {
                 let key = format!("\"{}{n}\"", if what == "registry" { "s" } else { "k" });
