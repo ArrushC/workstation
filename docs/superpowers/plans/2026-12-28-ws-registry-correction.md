@@ -230,4 +230,23 @@ The owner read the pull request with 775 lines and its evidence.
 | **The measurement on a PC** | Not yet. A new candidate of the final program replaces the one before |
 | **#275** | Stays a draft. No merge, release, pin, deployment or activation |
 
-**Waiting for the owner,** with what each would take (evidence, "What each would take"): A to E, and the findings of the last two readers that are not among them.
+**Waiting for the owner then,** with what each would take (evidence, "What each would take"): A to E, and the findings of the last two readers that are not among them. Decided on 2027-01-01: section 12.
+
+## 12. What the owner decided on 2027-01-01
+
+The owner read the evidence for j13, j14, j15, j20 and m4, and the draft for each.
+
+| | Decision |
+|---|---|
+| **Size** | At most **830** lines, absolutely, measured in a scratch copy first. It is 830 |
+| **Files** | `dotfiles/apply.rs`, `hook.rs`, `reconcile.rs`, `commands.rs`, `core/fs.rs` and, newly, `core/process.rs`, for these corrections alone |
+| **A (j13)** | Approved, with every one of the 18 cases. The two variables keep what they mean for a backup. Neither is a word for handing out private files. Where a protected test contradicts that, its very expectation is named before anything about it is changed |
+| **B (j15)** | Approved: `ws reconcile --apply`, a pick in its session, and `ws edit --apply`. What else is in the same directory has to go as before |
+| **C (j14)** | **Put off.** This repository's lint refuses `symlink` and `symlink-each`. The limit is documented. No new mode and no change to the lint |
+| **`track`** | **A technical debt of its own:** mise puts a tracked file's contents into its own history when it is only asked for its status. To be considered before this repository takes an entry with that mode |
+| **D (j20)** | Approved: that another checkout could choose restic's program, settings, credentials, proxy or the place of a relative repository is reason enough, without `forget` or `prune` |
+| **E (m4)** | Mandatory. No longer wait without a whole copy; the contracts of a replacement and of `put-back` stay as they are; what another writer wrote is not overwritten, and the last whole copy is not removed |
+| **The measurement on a PC** | Not yet. A new candidate of the final program replaces the one before |
+| **#275** | Stays a draft. No merge, release, pin, deployment, activation, and no later stage |
+
+**Waiting for the owner:** whether an apply should be refused wherever mise doesn't say what it manages, also with a variable. It would close the last way in A (a source outside the checkout that mise doesn't tell of), takes about 20 lines more than there is room for, and contradicts three protected tests (evidence, "What A leaves open"). And, for a later correction, whether the moment between a rename and its copy is to be closed by looking at the directory's listing, in which a hidden file is found (evidence, "E: ended while it waits"); nothing of that is built or tried.

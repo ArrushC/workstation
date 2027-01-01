@@ -151,7 +151,8 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   if they can't). Neither is a way past a baseline index that is interrupted or there and unreadable, a
   state directory that can't be looked at, a home that isn't known or isn't UTF-8 (0.3.1, `store::refuses`,
   asked before both), or copies of private files that an older `ws` left in a source (`reconcile::discloses`:
-  so with `WS_BACKED_UP=1` the hook still asks mise what it manages, and only makes no backup).
+  so with `WS_BACKED_UP=1` the hook still asks mise what it manages, and only makes no backup). Where the check
+  can't run, a variable means "without a backup" and no more: the copies are looked for by `reconcile::sources`.
 - The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
   snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
   baseline.ps1` are copies of `crates/ws/src/hooks/` (`check_ws_hooks`), and the two
@@ -707,15 +708,22 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   Not asked by `put-back`, `.seen` and the locks (no contents in them), the registry, notes and run records.
   Copies that an older `ws` left in a source are known by name only (`reconcile::discloses`: a set's directory, a
   name that is the content's SHA-256, `.<sha>.ws-tmp-*`); `ws apply` and the hook then stop before they show, ask
-  or copy anything. Never moved or deleted by `ws`; a copy's path may be named, its contents never.
+  or copy anything, and `reconcile::carry_out` (each item that deploys) and `ws edit --apply` refuse. Where the check
+  can't run, `reconcile::sources` names what to look at: the sources that mise gives or, where it gives none for an
+  entry or a word, the whole checkout (but for its `.git/lfs`, whose files have their digest for a name, too). Known limit: a
+  source outside the checkout that mise doesn't name; and mise's own `mise dot edit --apply` runs no hook. Anything new
+  that deploys asks it, and passes mise no option that changes what is deployed from where (`apply::refused_argument`:
+  `-C`, `-E`, `-P`, `-s` and their long names). Never moved or deleted by `ws`; a copy's path may be named, its contents
+  never. An entry with the mode `symlink`, `symlink-each` or `track` isn't covered; `track` isn't to be used here before that is decided
+  (mise puts the file into its own history at a mere `dot status`).
 - Clean-up never goes by way of a link (0.3.1): `backup::prune` and `Store::clean_blobs` remove nothing where the
   store, `backups` or `blobs` is one (a junction too), nor what isn't named as theirs. The state directory itself
   may be a link (the owner's decision on #248).
 - `mise -C <home>` makes text of the path: with a home that isn't UTF-8 mise works with the directory of the
-  converted name. What changes dotfiles asks `store::refuses` first, which refuses such a home, and `ws edit`,
-  `diff`, `status`, `record` and `update` don't start mise. Not so yet (older): `ws health`, `ws backup`,
-  completion (`process::mise_argv`) and the palette's list of tasks. (`ws backup` starts no `forget` or `prune`; what
-  the other checkout can change is in the evidence, j20.)
+  converted name, whose checkout would say which restic runs and with what. What changes dotfiles asks
+  `store::refuses` first, and `process::mise_argv`, which every start of mise with the home goes through, refuses such a
+  home. Write no `-C` of your own beside it. Not through it, older: the palette's list of tasks. `ws services`, and
+  `ws open`'s list of a project's tasks, start mise in the project and give it no home.
 - "No local edit would be overwritten" is said of files. An edit between a block entry's marks isn't looked for:
   where such an entry differs, the message says that (`Model::checked`). Full protection is a later release's.
 - mise calling a template applied says nothing of the bytes that are read after it. What records or judges a
@@ -726,8 +734,13 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   on Unix where nothing has the name. Another process can still hold it then: so after a rename that the system called
   done, and only while nothing at all has the name, it looks again every 10 ms for at most a second (evidence, k1).
   Never write again there, never wait after a rename that failed or for what is there. No test on Linux or in WSL 1
-  shows it; the unit tests play it. Whoever kills `ws` in that second leaves nothing beside the file (m4). Whatever takes
-  time (`in_full`) comes before `still()`: only a look at the new file and the rename lie between.
+  shows it; the unit tests play it. What was written is written once more, beside it, *before* it waits, and where that
+  can't be done it doesn't wait (m4): never a wait without a whole copy. The copy goes once the file itself was read at
+  its place; where another file has the name, or nothing can be read, it stays and is named. Once the rename is done the
+  file's first name is forgotten: what is found there could be the hidden file itself. Where no copy can be made, an empty
+  `.<name>.ws-tmp-0`, a name that no file had, says so to the next `ws` (registry and index only). Between the rename and
+  that copy lie some milliseconds without one. Whatever takes time (`in_full`) comes before `still()`: only a look at
+  the new file and the rename lie between.
 - `fs::replace` says "done" also where another file has the name by then, or where it can't be read: the rename had
   succeeded. Only `put_back` has read the chosen bytes at their place. Don't take the first for the second.
 - An action of reconcile holds `reconcile.lock` (`Store::lock_changes`) from its check to its save, mise's own
