@@ -905,8 +905,11 @@ fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
     ];
     if entry.state == "source_missing" {
         return Ok(item);
-    }
-    if !entry.template() {
+    } else if source.is_none() && (entry.state != "applied" || item.live_data.is_some()) {
+        // (As in `dir_items`: what nobody could look at is not what the repo has no more. It counts as that where mise had
+        // called both sides the same and neither is there by now: nothing is lost by it.)
+        bail!("{} is not there", entry.source.display());
+    } else if !entry.template() {
         item.intended = source;
         item.intended_known = true;
     } else if entry.state == "applied" {
@@ -926,7 +929,8 @@ fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
 /// managed and is never listed.
 fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>> {
     let mut rels: BTreeSet<String> = BTreeSet::new();
-    if entry.source.is_dir() {
+    // (One that is not there now, though mise does not call it missing, is not an empty one.)
+    if entry.state != "source_missing" || entry.source.is_dir() {
         walk(entry, &entry.source, "", &mut rels)?;
     }
     right_kind(&entry.path, true, home)?;
@@ -992,8 +996,7 @@ fn join_rel(root: &Path, rel: &str) -> PathBuf {
 /// The files under `dir`, as `/`-separated paths from the entry's source. A directory whose
 /// name is excluded is not entered; a symbolic link to a directory is not followed.
 fn walk(entry: &Entry, dir: &Path, rel_dir: &str, rels: &mut BTreeSet<String>) -> Result<()> {
-    for found in std::fs::read_dir(dir).with_context(|| format!("can't list {}", dir.display()))? {
-        let found = found?;
+    for found in fs::entries(dir).with_context(|| format!("can't list {}", dir.display()))? {
         let Some(name) = found.file_name().to_str().map(str::to_string) else {
             bail!(
                 "{} has a name that is not valid UTF-8, so it cannot be given a baseline",

@@ -13,8 +13,8 @@ use crate::dotfiles::{apply, reconcile, store};
 ///
 /// `edit` and `record` write in the checkout (and `edit --apply` in the home), so neither is started while the
 /// baseline index is interrupted, but for their help and a preview. Nor is `edit --apply` where it would deploy copies
-/// of private files (`reconcile::discloses`): mise runs no hook then. They are looked for before the editor is opened,
-/// and not again. Nor with an option by which mise would deploy from elsewhere than is looked at, or as another
+/// of private files, or may (`reconcile::may_disclose`): mise runs no hook then. They are looked for before the editor is
+/// opened, and not again. Nor with an option by which mise would deploy from elsewhere than is looked at, or as another
 /// configuration has it (`apply::refused_argument`, as for `ws apply`).
 /// (`update` pulls first, and its apply is stopped by the hook before it.)
 pub fn delegated(command: &str, args: &[OsString]) -> ExitCode {
@@ -30,7 +30,7 @@ pub fn delegated(command: &str, args: &[OsString]) -> ExitCode {
     let why_not = |arg: &String| apply::refused_argument(&[arg.into()]);
     let fails = |why| term::fail(&format!("{so}: {why} Leave it out, or --apply."));
     let refused = || flags.iter().find_map(why_not).map(fails).is_some();
-    let discloses = || reconcile::discloses(&reconcile::sources(&asked), so);
+    let discloses = || reconcile::may_disclose(&asked, so);
     if changes && (store::refuses(so) || flags.iter().any(applies) && (refused() || discloses())) {
         return ExitCode::FAILURE;
     }
