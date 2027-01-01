@@ -1644,13 +1644,17 @@ mod tests {
         }
     }
 
-    /// Somebody removes the copy while the file is waited for, or changes it. From then on nothing else has what was
-    /// written, as far as this process can tell: it stops waiting, makes another one, and names that.
+    /// Somebody removes the copy while the file is waited for, or changes it, or it cannot be read and is gone right after.
+    /// From then on nothing else has what was written, as far as this process can tell: it stops waiting, makes another
+    /// one, and names that.
     #[cfg(unix)]
     #[test]
     fn a_copy_that_goes_while_it_is_waited_for_is_made_again() {
-        for how in ["removed", "changed"] {
+        for how in ["removed", "changed", "closed"] {
             let dir = scratch(&format!("copy-{how}"));
+            if how == "closed" && reads_anything(&dir) {
+                continue;
+            }
             let to = dir.join("index");
             std::fs::write(&to, b"before").unwrap();
             hide(&to, 0, |_, _| ());
@@ -1659,7 +1663,11 @@ mod tests {
                 let copy = left_beside(&at).unwrap().remove(0);
                 match how {
                     "removed" => std::fs::remove_file(copy).unwrap(),
-                    _ => std::fs::write(copy, b"o").unwrap(),
+                    "changed" => std::fs::write(copy, b"o").unwrap(),
+                    _ => {
+                        close_to_readers(&copy, &Held::default());
+                        cut_short::at("unread", move || std::fs::remove_file(copy).unwrap());
+                    }
                 }
             });
             let said = atomic_write(&to, b"ours", None).unwrap_err().to_string();
@@ -1674,9 +1682,9 @@ mod tests {
         }
     }
 
-    /// What has the name of the copy is a link or a directory by then: that ends the wait, as its removal does, and
-    /// another one is made and named. Or it cannot be read from then on, and is that very file: it is waited for to the
-    /// end, and that one is named, for what is in it may be needed.
+    /// What has the name of the copy is a link or a directory by then: that ends the wait, as its removal does. Or it
+    /// cannot be read from then on: it is waited for to the end, but what nobody can read is no copy that can be put back.
+    /// Each time another one is made, and that is the one which is named.
     #[cfg(unix)]
     #[test]
     fn what_is_no_copy_any_more_is_not_called_one() {
@@ -1710,19 +1718,11 @@ mod tests {
             assert_eq!(waited > 1, how == "closed for good", "{how}: {waited}");
             let others = left_beside(&to).unwrap().into_iter();
             let others: Vec<_> = others.filter(|path| *path != *first.borrow()).collect();
-            let first = first.take();
-            assert!(!is_gone(&first), "{how}: it is not ours to remove");
-            let named = if how == "closed for good" {
-                assert_eq!(others, Vec::<PathBuf>::new(), "{said}");
-                assert_eq!(read_after_all(&first, &Held::default()).unwrap(), b"ours");
-                &first
-            } else {
-                assert_eq!(others.len(), 1, "{how}: {said}");
-                assert_eq!(std::fs::read(&others[0]).unwrap(), b"ours", "{how}");
-                &others[0]
-            };
-            let kept = format!("kept: {}", named.display());
+            assert_eq!(others.len(), 1, "{how}: {said}");
+            assert_eq!(std::fs::read(&others[0]).unwrap(), b"ours", "{how}");
+            let kept = format!("kept: {}", others[0].display());
             assert!(said.contains(&kept), "{how}: {said}");
+            assert!(!is_gone(&first.borrow()), "{how}: it is not ours to remove");
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

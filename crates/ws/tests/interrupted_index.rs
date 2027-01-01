@@ -4947,9 +4947,25 @@ fn an_edit_that_applies_takes_no_other_source_or_configuration() {
     assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
 }
 
-/// What git has of its own in the checkout is no copy of a private file, whatever its name: with LFS each content there
-/// has its digest for a name. Where all of the checkout is looked at, that is passed over, and a copy is found all the
-/// same.
+/// `place`, where mise names one entry more.
+fn with_an_entry(place: &Place, target: &str, source: &Path, mode: &str) {
+    let world = &place.world;
+    let at = world.root.join("fake/status.json");
+    let mut said: serde_json::Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+    let config = world.checkout().join("config.toml");
+    said["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "target": target, "source": source, "mode": mode, "state": "applied",
+            "origin": {"config": config, "config_root": world.home(), "source": source},
+        }));
+    world.write("fake/status.json", &said.to_string());
+}
+
+/// What git's LFS has of the checkout is no copy of a private file, though each content there has its digest for a name.
+/// Where all of the checkout is looked at, that is passed over, and a copy is found all the same. So it is beside a file
+/// that mise tracks, for which it names no source, and beside a link to the checkout.
 #[test]
 fn what_git_has_of_its_own_stops_nothing() {
     let place = agreed_with_a_directory("large-files");
@@ -4957,8 +4973,15 @@ fn what_git_has_of_its_own_stops_nothing() {
     let name = sha(b"a large file\n");
     let at = format!("home/.config/mise/.git/lfs/objects/{}/{name}", &name[..2]);
     world.write(&at, "a large file\n");
-    let ended = place.ws(&["edit", "--apply", "--yes", "~/new"], &[]);
-    assert!(ended.ok(), "{ended:?}");
+    let goes_on = |case: &str| {
+        let ended = place.ws(&["edit", "--apply", "--yes", "~/new"], &[]);
+        assert!(ended.ok(), "{case}: {ended:?}");
+    };
+    goes_on("alone");
+    with_an_entry(&place, "~/.tracked", Path::new(""), "track");
+    goes_on("a file that is tracked");
+    with_an_entry(&place, "~/link", &world.checkout(), "symlink");
+    goes_on("a link to the checkout");
     world.write("fake/status.json", "{");
     goes_on_as_before(&place, "large files");
     let begun = place.changes_by_mise().len();
@@ -4998,8 +5021,8 @@ fn an_apply_takes_no_other_configuration_by_its_old_name() {
     assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
 }
 
-/// What git has of the checkout is not deployed, but a directory of that name in a source is, as every other one: mise
-/// copies it. A copy of a private file in there is found.
+/// A directory with the name of git's in a source is deployed as every other one: mise copies it. A copy of a private file
+/// in there is found.
 #[test]
 fn a_git_directory_in_a_source_is_looked_at() {
     for (n, kind) in ["backups", "blobs", "unfinished"].into_iter().enumerate() {
@@ -5021,7 +5044,7 @@ fn a_git_directory_in_a_source_is_looked_at() {
 }
 
 /// Where the checkout is the source of an entry itself, or lies in one, mise copies what git has of it, too: a copy of a
-/// private file in there is found, also where the check cannot run.
+/// private file in there is found, also where the check cannot run, and where mise does not say that it is a source.
 #[test]
 fn what_git_has_of_a_checkout_that_is_a_source_is_looked_at() {
     for is_itself in [true, false] {
@@ -5037,9 +5060,8 @@ fn what_git_has_of_a_checkout_that_is_a_source_is_looked_at() {
                 "{is_itself} {args:?}: {ended:?}"
             );
         };
-        // (As long as it is none, that is no concern of an apply.)
-        assert!(place.ws(&["edit", "--apply", "~/new"], &[]).ok());
-        let begun = place.changes_by_mise().len();
+        // (A word that is the target of none means all of the checkout.)
+        refused(&["edit", "--apply", "~/new"], &[]);
         let source = if is_itself {
             &checkout
         } else {
@@ -5051,7 +5073,10 @@ fn what_git_has_of_a_checkout_that_is_a_source_is_looked_at() {
         std::fs::remove_file(world.home().join(".two")).unwrap();
         std::fs::create_dir(world.home().join(".two")).unwrap();
         refused(&["apply"], &[("WS_NO_BACKUP", "1")]);
-        assert_eq!(place.changes_by_mise().len(), begun, "{is_itself}");
+        world.write("fake/status.json", "{");
+        refused(&["edit", "--apply", "~/d"], &[]);
+        refused(&["apply"], &[("WS_NO_BACKUP", "1")]);
+        assert_eq!(place.changes_by_mise(), Vec::<String>::new());
     }
 }
 
@@ -5083,6 +5108,15 @@ fn a_directory_that_is_linked_in_a_source_is_not_gone_into() {
     for target in ["~/d", "~/new"] {
         let ended = place.ws(&["edit", "--apply", target], &[]);
         assert!(ended.ok(), "{target}: {ended:?}");
+    }
+    // (Of a file that is linked there mise copies what it holds.)
+    let copy = private_copies(&world.root.join("more"), &["blobs"]).remove(0);
+    let link = source.join(copy.file_name().unwrap());
+    std::os::unix::fs::symlink(&copy, &link).unwrap();
+    for target in ["~/d", "~/new"] {
+        let ended = place.ws(&["edit", "--apply", target], &[]);
+        assert_eq!(ended.code, Some(1), "{target}: {ended:?}");
+        assert!(names_path(&ended.err, &link), "{target}: {ended:?}");
     }
 }
 
