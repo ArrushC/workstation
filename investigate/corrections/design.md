@@ -419,3 +419,15 @@ tell what mise would deploy, or whether there is a copy of a private file in it,
 - `busy`: no read misses the registry, or one or two do, in any of the programs. It is not explained what made the two that were ever seen.
 - `endpoint`: as before. Its three files, with their sums, replace those of run 53168400004 as what is proposed for the measurement.
   Nothing of it runs on anybody's PC.
+
+**What the twenty-first showed so far** (run 53202103357; `wsl`, `busy` and `breakages` were still at work when this was written):
+
+- `endpoint`: 38 of 38 checks.
+- `shown` 107 passed and one failed, `whole` 1,190 passed and the same one failed: `a_source_is_the_one_that_the_check_goes_by`. **The mistake is
+  the test's, and mine.** It put two copies in one source and wanted the one named that it had made first. Which one is met first is the
+  order in which the system lists a directory. The program refused in each of the four cases, as it should, and named the other copy.
+  So `breakages` will end red too: three of its changes (139, 140 and 141) name this test, and it fails without them.
+
+**Twenty-second commit** (all jobs): the program is the same, file by file. The test has one copy now, as in the pull request (`candidate`).
+What I expect is what is written above for the twenty-first, and this time all of it: `shown` 108 passed, `whole` none failed, 145 changes
+each noticed. Its three files of `endpoint` are the ones that are proposed for the measurement; those of the twenty-first are not.

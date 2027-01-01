@@ -4876,7 +4876,8 @@ fn a_source_is_the_one_that_the_check_goes_by() {
     }
     let place = agreed_with_a_directory("two-that-differ");
     let source = place.world.root.join("outside/d");
-    let copies = private_copies(&source.join("ws"), &["backups", "blobs"]);
+    // (One copy: of two the one is named that the system lists first.)
+    let copies = private_copies(&source.join("ws"), &["backups"]);
     directory_from(&place, &source);
     let said = std::fs::read_to_string(place.world.root.join("fake/status.json")).unwrap();
     let mut said: serde_json::Value = serde_json::from_str(&said).unwrap();
