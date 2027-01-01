@@ -33,7 +33,7 @@ use super::args::{self, Namespace, Parsed, Value};
 use super::context::{self, SamePlatform};
 use super::show::{self, NL, die, python_str};
 use super::store::{self, Kind, Record};
-use super::{signals, supervise};
+use super::{runs, signals, supervise};
 use crate::core::json::{self, Json};
 
 /// The largest `--runs` or `--warmup` taken.
@@ -183,11 +183,8 @@ fn run(root: &Path, namespace: &Namespace) -> ExitCode {
     record.set("runs", Json::Number(runs.to_string()));
     record.set("warmup", Json::Number(warmup.to_string()));
     record.set("status", Json::text("running"));
-    let temp = made
-        .dir
-        .join(format!(".record.json.ws-tmp-{}", std::process::id()));
     if let Err(error) = store::save(&made.dir, &record) {
-        return die(&show::os_error(&error, &temp), 1);
+        return die(&runs::not_saved(&error, &made.dir, ""), 1);
     }
     let export = made.dir.join("hyperfine.json");
     let argv: Vec<String> = [
@@ -238,14 +235,9 @@ fn run(root: &Path, namespace: &Namespace) -> ExitCode {
         }
     }
     if let Err(error) = store::save(&made.dir, &record) {
-        let _ = die(
-            &format!(
-                "the benchmark's record could not be finished: {}; it still says it is \
-                 running",
-                show::os_error(&error, &temp)
-            ),
-            1,
-        );
+        let why = runs::not_saved(&error, &made.dir, "; it still says it is running");
+        let said = format!("the benchmark's record could not be finished: {why}");
+        let _ = die(&said, 1);
         returned = if returned != 0 { returned } else { 1 };
     }
     {

@@ -236,25 +236,27 @@ fn roots(prefs: &toml::Table) -> Vec<PathBuf> {
 /// not the shape `ws open` writes gives none; it is never an error here, and it is only
 /// ever read here: nothing in this module writes, repairs or rewrites it.
 pub fn registry() -> serde_json::Map<String, serde_json::Value> {
-    let Ok(file) = paths::state_dir().map(|dir| dir.join("workspaces.json")) else {
-        return serde_json::Map::new();
-    };
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return serde_json::Map::new();
-    };
-    let Ok(serde_json::Value::Object(mut doc)) = serde_json::from_str::<serde_json::Value>(&text)
-    else {
-        return serde_json::Map::new();
-    };
-    match doc.remove("workspaces") {
-        Some(serde_json::Value::Object(workspaces)) => workspaces,
-        _ => serde_json::Map::new(),
-    }
+    read_registry().unwrap_or_default()
 }
 
-/// The directories `ws open` has opened before.
-fn registry_paths() -> Vec<PathBuf> {
-    registry()
+/// `registry`, or why it cannot be read now.
+pub(super) fn read_registry() -> std::io::Result<serde_json::Map<String, serde_json::Value>> {
+    let state = paths::state_dir().map_err(std::io::Error::other)?;
+    let file = state.join("workspaces.json");
+    let bytes = crate::core::fs::read_bytes(&file)?;
+    // (One that has just gone, or a link to nowhere, is not one without entries.)
+    if bytes.is_none() && !file.is_dir() && !state.ancestors().any(Path::is_file) {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    let doc: serde_json::Value =
+        serde_json::from_slice(&bytes.unwrap_or_default()).unwrap_or_default();
+    let workspaces = doc.get("workspaces").and_then(|it| it.as_object());
+    Ok(workspaces.cloned().unwrap_or_default())
+}
+
+/// The directories in `registry`: those that `ws open` has opened before.
+pub(super) fn paths_in(registry: &serde_json::Map<String, serde_json::Value>) -> Vec<PathBuf> {
+    registry
         .values()
         .filter_map(|entry| entry.as_object())
         // An entry with no path names the current directory, as an empty path does (the
@@ -669,7 +671,9 @@ fn children(dir: &Path) -> Vec<PathBuf> {
 /// what zoxide remembers, then the roots, then what was opened before, then the linked
 /// worktrees of those. Never the home directory or a filesystem root. (Completion sorts
 /// the labels, so the order here is `ws open`'s alone: it is what breaks a tie there.)
-pub fn discover(prefs: &toml::Table) -> Vec<Project> {
+/// `opened`: those that were opened before, as one look at the registry found them (without an entry a
+/// word can name another project).
+pub fn discover(prefs: &toml::Table, opened: Vec<PathBuf>) -> Vec<Project> {
     let mut found = Found {
         home: paths::home().ok().and_then(|home| resolve(&home)),
         list: Vec::new(),
@@ -704,7 +708,7 @@ pub fn discover(prefs: &toml::Table) -> Vec<Project> {
             }
         }
     }
-    for path in registry_paths() {
+    for path in opened {
         let path = if path.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
@@ -764,7 +768,10 @@ impl Found {
 
 /// The labels of every project, each once, sorted: what `ws open <Tab>` offers.
 pub fn labels(prefs: &toml::Table) -> Vec<OsString> {
-    let mut labels: Vec<OsString> = discover(prefs).iter().map(Project::label).collect();
+    let mut labels: Vec<OsString> = discover(prefs, paths_in(&registry()))
+        .iter()
+        .map(Project::label)
+        .collect();
     labels.sort();
     labels.dedup();
     labels

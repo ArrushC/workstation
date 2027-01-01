@@ -26,6 +26,11 @@
 //! new index, and blobs are kept while such a file exists. One in another format version, or
 //! for another home, is read-only here. A blob that is missing, or whose content no longer
 //! matches its name, is no baseline.
+//!
+//! An index that is not there while one that was to replace it is (0.3.1) is no "none yet": a
+//! replacement was interrupted. The store is read-only then, no dotfile, source, record or stored
+//! content is changed (`refuses`), and a person decides which index is put back. Stored contents
+//! are not cleaned up while any other index lies there: it may name them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
@@ -33,11 +38,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
 use super::pyjson;
 use crate::core::fs::{self, PRIVATE};
-use crate::core::{term, time};
+use crate::core::{paths, term, time};
 
 /// The index format this reads and writes.
 pub const VERSION: i64 = 1;
@@ -49,15 +53,10 @@ const LOCK_POLL: Duration = Duration::from_millis(50);
 /// field another version wrote, all kept in the order they were read.
 pub type Record = Map<String, Value>;
 
-/// The hex SHA-256 of `data`: a blob's name.
-pub fn sha(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
+/// A blob's name.
+pub use crate::core::fs::digest as sha;
 
-fn is_sha(text: &str) -> bool {
+pub(crate) fn is_sha(text: &str) -> bool {
     text.len() == 64
         && text
             .bytes()
@@ -80,6 +79,58 @@ pub enum IndexState {
     /// program cannot keep in memory (a file name that is not UTF-8, `NaN`). It is live data:
     /// never set aside as damaged.
     Unsupported(String),
+    /// Not there, but what was to replace it may be: what a person has to know.
+    Interrupted(String),
+}
+
+impl IndexState {
+    /// Why the index cannot be used as it is, when it cannot.
+    fn problem(&self) -> &str {
+        match self {
+            IndexState::Damaged(why)
+            | IndexState::OtherVersion(why)
+            | IndexState::OtherHome(why)
+            | IndexState::Unreadable(why)
+            | IndexState::Unsupported(why) => why,
+            IndexState::Interrupted(_) => "its replacement was interrupted",
+            IndexState::Ok | IndexState::Missing => "",
+        }
+    }
+}
+
+/// The most that is read of a file that was to be the index.
+const MOST: u64 = 16 << 20;
+
+/// Whether nothing may be changed now, because the index of this host is gone and what was to
+/// replace it may be there, or because that cannot be told: no managed dotfile, source, record or
+/// stored content, until a person has decided. So also where the index is there and cannot be read, or
+/// nobody knows where it would be. That is said, with what follows from it (`so`). It has to be asked
+/// right before each change, and says nothing and does not open the store where the index can be read,
+/// whatever is in it, or there is no directory that it could be in.
+///
+/// Before all that: nothing may be where the home is not known or its path is not valid UTF-8. mise makes text
+/// of the path, and would work with the directory of the converted name, which may have a checkout of its own.
+pub fn refuses(so: &str) -> bool {
+    use IndexState::{Interrupted, Unreadable};
+    let is_open = paths::home_string().and_then(|home| {
+        let root = paths::state_dir()?.join("dotfiles");
+        let is_nowhere = |error: std::io::Error| error.kind() == std::io::ErrorKind::NotADirectory;
+        // (Where another program holds it for a moment, the store waits for it.)
+        let is_known = std::fs::read(root.join("baseline.json")).map_or_else(is_nowhere, |_| true);
+        let is_unsettled = |store: Store| matches!(store.state, Interrupted(_) | Unreadable(_));
+        Ok(!is_known && is_unsettled(Store::open(&root, &home)))
+    });
+    match is_open {
+        Ok(false) => return false,
+        Ok(true) => {}
+        Err(error) => term::warn(&format!("{error:#}")),
+    }
+    term::fail(&format!(
+        "{so}: what is said above has to be settled first. Put that right (a file named there that was to \
+         replace the baseline index can also be moved to another directory), and run this again. (WS_BACKED_UP \
+         and WS_NO_BACKUP do not change that.)"
+    ));
+    true
 }
 
 pub struct Store {
@@ -99,8 +150,8 @@ pub struct Store {
 impl Store {
     /// The store for this host: `<state>/dotfiles`, for the current home.
     pub fn open_default() -> anyhow::Result<Store> {
-        let root = crate::core::paths::state_dir()?.join("dotfiles");
-        Ok(Store::open(&root, &crate::core::paths::home_string()?))
+        let root = paths::state_dir()?.join("dotfiles");
+        Ok(Store::open(&root, &paths::home_string()?))
     }
 
     /// Open the store at `root` for `home`. An index that cannot be used is reported on
@@ -112,17 +163,7 @@ impl Store {
     /// `open`, waiting at most `lock_timeout` for the lock, now and at each save.
     pub fn open_waiting(root: &Path, home: &str, lock_timeout: Duration) -> Store {
         secure(root);
-        let mut store = Store {
-            root: root.to_path_buf(),
-            index_path: root.join("baseline.json"),
-            home: home.to_string(),
-            files: Map::new(),
-            changes: BTreeMap::new(),
-            pending: HashMap::new(),
-            dirty: false,
-            state: IndexState::Missing,
-            lock_timeout,
-        };
+        let mut store = Store::at(root, home, lock_timeout);
         let (state, files) = store.load();
         let index = store.index_path.display().to_string();
         match &state {
@@ -144,10 +185,51 @@ impl Store {
                 "{index} holds something this ws can't represent ({why}), so baselines are read-only here: \
                  nothing is recorded or removed."
             )),
+            IndexState::Interrupted(why) => term::warn(&format!(
+                "of the baseline index ({index}), {why}\nUntil then nothing is recorded, removed or \
+                 applied. Stored contents that only such a file names stay while it lies there (a ws before \
+                 0.3.1 removes them), and are removed once it is moved away and a new index is begun: to \
+                 keep them, copy the directory `blobs` too."
+            )),
             IndexState::OtherHome(_) => {}
         }
         store.state = state;
         store
+    }
+
+    /// The store at `root`, nothing of it read.
+    fn at(root: &Path, home: &str, lock_timeout: Duration) -> Store {
+        Store {
+            root: root.to_path_buf(),
+            index_path: root.join("baseline.json"),
+            home: home.to_string(),
+            files: Map::new(),
+            changes: BTreeMap::new(),
+            pending: HashMap::new(),
+            dirty: false,
+            state: IndexState::Missing,
+            lock_timeout,
+        }
+    }
+
+    /// Put back the index that a person chose by its `digest`, under the lock. `false`: none is so.
+    pub fn put_back(digest: &str) -> anyhow::Result<bool> {
+        let root = paths::state_dir()?.join("dotfiles");
+        if fs::is_gone(&root) && !fs::leads_nowhere(&root) {
+            return Ok(false); // (and the lock would make it)
+        }
+        let store = Store::at(&root, &paths::home_string()?, LOCK_TIMEOUT);
+        let _lock = store.lock().map_err(anyhow::Error::msg)?;
+        fs::put_back(&store.index_path, MOST, &|bytes| store.whole(bytes), digest)
+            .map_err(anyhow::Error::msg)
+    }
+
+    /// How many records the index in `bytes` has, or why it is none for this home.
+    fn whole(&self, bytes: &[u8]) -> Result<usize, String> {
+        match self.interpret(bytes) {
+            (IndexState::Ok, files) => Ok(files.len()),
+            (state, _) => Err(state.problem().to_string()),
+        }
     }
 
     /// For tests: how long `save` waits for the lock.
@@ -160,7 +242,8 @@ impl Store {
     }
 
     /// Nothing can be recorded or removed: the index is another version's, another home's,
-    /// or unreadable. (A damaged one is not read-only: the next save replaces it.)
+    /// unreadable, or was being replaced. (A damaged one is not read-only: the next save
+    /// replaces it.)
     pub fn read_only(&self) -> bool {
         matches!(
             self.state,
@@ -168,6 +251,7 @@ impl Store {
                 | IndexState::OtherHome(_)
                 | IndexState::Unreadable(_)
                 | IndexState::Unsupported(_)
+                | IndexState::Interrupted(_)
         )
     }
 
@@ -177,14 +261,7 @@ impl Store {
 
     /// Why the index cannot be used as it is, when it cannot.
     pub fn problem(&self) -> &str {
-        match &self.state {
-            IndexState::Damaged(why)
-            | IndexState::OtherVersion(why)
-            | IndexState::OtherHome(why)
-            | IndexState::Unreadable(why)
-            | IndexState::Unsupported(why) => why,
-            IndexState::Ok | IndexState::Missing => "",
-        }
+        self.state.problem()
     }
 
     pub fn dirty(&self) -> bool {
@@ -286,6 +363,11 @@ impl Store {
         };
         let index = self.index_path.display().to_string();
         let (state, mut files) = self.read();
+        // (It has gone since it was read here, and this is the last whole copy: it is kept, not put back.)
+        let lost = state == IndexState::Missing && self.state == IndexState::Ok;
+        if lost {
+            files = self.files.clone();
+        }
         match &state {
             IndexState::OtherVersion(why) | IndexState::OtherHome(why) => {
                 term::warn(&format!("baselines not saved: {index} {why}"));
@@ -301,6 +383,10 @@ impl Store {
                 term::warn(&format!(
                     "baselines not saved: {index} is unreadable: {why}"
                 ));
+                return false;
+            }
+            IndexState::Interrupted(why) => {
+                term::warn(&format!("baselines not saved: of {index}, {why}"));
                 return false;
             }
             IndexState::Damaged(_) => {
@@ -329,7 +415,7 @@ impl Store {
             }
         }
         files.sort_keys(); // by code point, as the Python's sorted() on its keys
-        if let Err(error) = self.write(&files) {
+        if let Err(error) = self.write(&files, state != IndexState::Ok, lost) {
             term::warn(&format!("baselines not saved: {error}"));
             return false;
         }
@@ -344,7 +430,9 @@ impl Store {
 
     /// Blobs first, then the index that names them: a reader never finds a record without
     /// its content.
-    fn write(&self, files: &Map<String, Value>) -> std::io::Result<()> {
+    /// Where there was no index (`is_new`), one that is put back meanwhile is not replaced; and where it
+    /// is `lost`, this is an error that says where the new one is kept.
+    fn write(&self, files: &Map<String, Value>, is_new: bool, lost: bool) -> std::io::Result<()> {
         let blobs = self.root.join("blobs");
         fs::private_dir(&blobs)?;
         let used: HashSet<&str> = digests(files).collect();
@@ -363,38 +451,61 @@ impl Store {
         doc.insert("files".into(), Value::Object(files.clone()));
         let mut text = python_json(&Value::Object(doc));
         text.push('\n');
-        fs::atomic_write(&self.index_path, text.as_bytes(), Some(PRIVATE))
+        let mut still = || !is_new || !(lost || self.index_path.exists());
+        let (dirs, to) = ([&*self.root; 2], &self.index_path);
+        match fs::replace(dirs, to, text.as_bytes(), Some(PRIVATE), lost, &mut still)? {
+            true => Ok(()),
+            false => Err(std::io::Error::other("there is an index again")),
+        }
     }
 
-    /// Remove blobs no record uses, unless a damaged index is kept beside the store: its
-    /// records cannot be read, so any blob may be one of theirs. Names with a leading dot
-    /// are another writer's temporary files and are left alone.
+    /// Remove blobs no record uses, unless another index lies beside this one, or may: a damaged
+    /// one, or one that was to replace it (which is said, because nothing else says it). Any blob
+    /// may be one of theirs. What is no file with a blob's name is not one (another writer's temporary
+    /// file, a link, a person's own) and is left alone; and so is everything where the directory, or the store
+    /// that it is in, is a link: it may lead to what is somebody else's.
     fn clean_blobs(&self, files: &Map<String, Value>) {
-        if self.damaged_kept() {
-            return;
-        }
         let live: HashSet<&str> = digests(files).collect();
-        let Ok(entries) = std::fs::read_dir(self.root.join("blobs")) else {
+        let dir = self.root.join("blobs");
+        let Ok(mut unused) = fs::entries(&dir) else {
             return;
         };
-        for entry in entries.flatten() {
+        unused.retain(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !live.contains(name.as_ref()) && !name.starts_with('.') {
-                let _ = std::fs::remove_file(entry.path());
-            }
+            let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+            is_file && is_sha(&name) && !live.contains(name.as_ref())
+        });
+        if unused.is_empty() || self.damaged_kept() {
+            return;
         }
+        let why = match fs::left_beside(&self.index_path).as_deref() {
+            _ if self.root.is_symlink() || dir.is_symlink() => "a link leads to them".to_string(),
+            Ok([]) => {
+                for entry in unused {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+                return;
+            }
+            Ok([one, ..]) => format!(
+                "another index lies beside it and may need them: {}. Once you don't, delete it",
+                one.display()
+            ),
+            Err(why) => why.clone(),
+        };
+        term::warn(&format!(
+            "stored contents that the baseline index does not name are not cleaned up: {why}"
+        ));
     }
 
+    /// Whether a damaged index is kept, or may be: a directory that cannot be listed whole is no
+    /// "no".
     fn damaged_kept(&self) -> bool {
-        std::fs::read_dir(&self.root).is_ok_and(|entries| {
-            entries.flatten().any(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("baseline.json.damaged-")
-            })
-        })
+        let is_one = |entry: &std::fs::DirEntry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("baseline.json.damaged-")
+        };
+        fs::entries(&self.root).map_or(true, |entries| entries.iter().any(is_one))
     }
 
     fn damaged_name(&self) -> PathBuf {
@@ -413,31 +524,54 @@ impl Store {
 
     /// The index, read under the lock so it never meets a save halfway (on Windows an open
     /// index would also make that save's rename fail). Unlocked when the lock cannot be had.
+    ///
+    /// Where the index is missing and something that was to replace it may lie there, the lock
+    /// says whether a writer is at it just now. Without the lock, one that is then missing is not
+    /// taken for "none yet".
     fn load(&self) -> (IndexState, Map<String, Value>) {
         if !self.index_path.exists() {
-            return self.read();
+            let found = self.read();
+            if !matches!(found.0, IndexState::Interrupted(_)) {
+                return found;
+            }
         }
-        let _lock = self.lock().ok();
-        self.read()
+        let lock = self.lock();
+        match (self.read(), lock) {
+            ((IndexState::Missing, none), Err(why)) => (IndexState::Unreadable(why), none),
+            (found, _) => found,
+        }
     }
 
     /// The index as it is on disk.
     fn read(&self) -> (IndexState, Map<String, Value>) {
         let none = Map::new;
-        let raw = match std::fs::read(&self.index_path) {
+        let raw = match fs::at_last(|| std::fs::read(&self.index_path)) {
             Ok(raw) => raw,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return (IndexState::Missing, none());
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && !fs::leads_nowhere(&self.index_path) =>
+            {
+                let why = fs::interrupted(&self.index_path, MOST, &|bytes| self.whole(bytes));
+                return (
+                    why.map_or(IndexState::Missing, IndexState::Interrupted),
+                    none(),
+                );
             }
             Err(error) => return (IndexState::Unreadable(describe(&error)), none()),
         };
-        let data: Value = match serde_json::from_slice(&raw) {
+        self.interpret(&raw)
+    }
+
+    /// What the bytes of an index say.
+    fn interpret(&self, raw: &[u8]) -> (IndexState, Map<String, Value>) {
+        let none = Map::new;
+        let data: Value = match serde_json::from_slice(raw) {
             Ok(data) => data,
             // Damaged only if the Python could not read it either. Text it accepts and this
             // cannot hold (a lone surrogate from a file name that is not UTF-8, NaN) is a
             // valid index: read-only here, and left exactly as it is.
             Err(error) => {
-                let python_reads_it = std::str::from_utf8(&raw).is_ok_and(pyjson::python_accepts);
+                let python_reads_it = std::str::from_utf8(raw).is_ok_and(pyjson::python_accepts);
                 let state = if python_reads_it {
                     IndexState::Unsupported(error.to_string())
                 } else {
@@ -503,7 +637,18 @@ impl Store {
     /// file the Python locks the same way, so the two exclude each other. It goes when the
     /// process does, so a crash never leaves the store locked.
     pub fn lock(&self) -> Result<StoreLock, String> {
-        let path = self.root.join("baseline.lock");
+        self.lock_file("baseline.lock")
+    }
+
+    /// The same for two `ws reconcile` that change dotfiles: one after another. (Held while mise writes one,
+    /// and while the index is saved under its own lock. An apply does not take it, nor does one that has
+    /// mise change some lines of a file.)
+    pub fn lock_changes(&self) -> Result<StoreLock, String> {
+        self.lock_file("reconcile.lock")
+    }
+
+    fn lock_file(&self, name: &str) -> Result<StoreLock, String> {
+        let path = self.root.join(name);
         let open = || -> std::io::Result<File> {
             fs::private_dir(&self.root)?;
             let mut options = std::fs::OpenOptions::new();
@@ -518,15 +663,15 @@ impl Store {
         let file = open().map_err(|error| format!("can't open {} ({error})", path.display()))?;
         let deadline = Instant::now() + self.lock_timeout;
         loop {
-            match file.try_lock() {
+            let why = match file.try_lock() {
                 Ok(()) => return Ok(StoreLock { file }),
-                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::WouldBlock) => "another ws held".to_string(),
                 // Tried again until the deadline, as the Python does with any error here.
-                Err(std::fs::TryLockError::Error(_)) => {}
-            }
+                Err(std::fs::TryLockError::Error(error)) => format!("no lock ({error}) on"),
+            };
             if Instant::now() > deadline {
                 return Err(format!(
-                    "another ws held {} for {:.0}s",
+                    "{why} {} for {:.0}s",
                     path.display(),
                     self.lock_timeout.as_secs_f64()
                 ));
@@ -574,7 +719,9 @@ pub fn secure(root: &Path) {
         let loose = |path: &Path| {
             std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o077 != 0)
         };
-        if !root.is_dir() || !loose(root) {
+        // (Nor is anything touched in a directory that has only the name of a store: a checkout has a `dotfiles`.)
+        let ours = ["baseline.json", "blobs", "backups"];
+        if !ours.iter().any(|name| root.join(name).exists()) || !loose(root) {
             return;
         }
         fn walk(dir: &Path) {

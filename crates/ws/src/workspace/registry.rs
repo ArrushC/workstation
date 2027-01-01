@@ -31,6 +31,11 @@
 //!   included), at most three times in all; then it fails. If the lock's look fails, it
 //!   fails at once. It never replaces a file it has not just seen unchanged.
 //!
+//! **A reader takes the lock only where it finds no registry** and one was written here before
+//! (`look`, from 0.3.1). A writer's rename can leave none for a moment, and without its entries a
+//! word would name another project. What decides nothing never waits (`discover::registry`): the
+//! words that completion offers, and the order in which a list has the projects.
+//!
 //! What the lock does not cover: a writer that does not take it. A `ws` of 0.1.19 or older,
 //! an editor, a restore: the look still catches one that writes before it (the transaction
 //! is then done again under the same lock), and one that writes between the look and the
@@ -50,6 +55,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::discover;
 use super::json::{self, Json};
 use super::lock::{self, Guard};
 use crate::core::{fs, paths};
@@ -238,28 +244,72 @@ fn interpret(bytes: &[u8]) -> Result<Registry, String> {
     Ok(Registry { entries })
 }
 
+/// The most that is read of a file that was to be the registry.
+const MOST: u64 = 1 << 20;
+
+/// How many entries the registry in `bytes` has, or why it is none.
+fn whole(bytes: &[u8]) -> Result<usize, String> {
+    interpret(bytes).map(|registry| registry.entries.len())
+}
+
+/// Put back the one that a person chose by its `digest`, under the lock. `false`: none is so.
+pub fn put_back(digest: &str) -> Result<bool, String> {
+    let guard = lock::take(file()?.parent().unwrap_or(Path::new("")))?;
+    fs::put_back(&guard.registry(), MOST, &whole, digest)
+}
+
+/// `read`, for a reader, which does not hold the lock. While a writer replaces the registry it can be gone
+/// for a moment (on WSL 2, on a disk of Windows), and a word would name another project then. So where it is
+/// not there and one was written here before (its lock file is there), "none yet" is said only of what is
+/// seen under the lock, when no writer is at it. `Err`: a replacement was interrupted, or the lock cannot be
+/// had (said in its own words), and what a person has to know. Where the state directory is a link to one
+/// that is away, that is such an error too: nobody can tell what is in it.
+pub fn look(file: &Path) -> Result<Found, String> {
+    let state = file.parent().unwrap_or(Path::new(""));
+    let is_none_yet = || fs::is_gone(&state.join(lock::NAME)) && !fs::leads_nowhere(state);
+    let seen = match look_once(file) {
+        Err(_) | Ok((Found::Absent, _)) if !is_none_yet() => {
+            look_once(&lock::establish(state)?.lock()?.registry())
+        }
+        seen => seen,
+    };
+    let seen = seen.map_err(|why| of_the_registry(file, &why))?;
+    Ok(seen.0)
+}
+
+/// What a writer finds under the lock (`guard`), and its fingerprint. `Err`: a replacement was
+/// interrupted, and what a person has to know.
+pub fn under(guard: &Guard) -> Result<(Found, fs::Fingerprint), String> {
+    look_once(&guard.registry()).map_err(|why| of_the_registry(&guard.shown_registry(), &why))
+}
+
 /// What is at `file`, and its fingerprint as read (for the look before a replacement).
 pub fn read(file: &Path) -> (Found, fs::Fingerprint) {
+    look_once(file).unwrap_or_else(|why| (Found::Refused(why), None))
+}
+
+/// `read`, where an interrupted replacement is told apart from what is there: `Err`, with what a
+/// person has to know. (One that is there again by the time that is worked out is said to be.)
+fn look_once(file: &Path) -> Result<(Found, fs::Fingerprint), String> {
+    let nothing = || fs::interrupted(file, MOST, &whole).map_or(Ok((Found::Absent, None)), Err);
     match std::fs::symlink_metadata(file) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return (Found::Absent, None);
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return nothing(),
         Err(error) => {
-            return (
+            return Ok((
                 Found::Refused(format!("it cannot be looked at: {error}")),
                 None,
-            );
+            ));
         }
         // (Through a link, as the Python reads and replaces it.)
-        Ok(_) if !std::fs::metadata(file).is_ok_and(|meta| meta.is_file()) => {
-            return (
+        Ok(meta) if !meta.is_file() && !file.is_file() => {
+            return Ok((
                 Found::Refused("it is not a file".to_string()),
                 fs::fingerprint(file, None),
-            );
+            ));
         }
         Ok(_) => {}
     }
-    match std::fs::read(file) {
+    Ok(match fs::at_last(|| std::fs::read(file)) {
         Ok(bytes) => {
             let seen = fs::fingerprint(file, Some(&bytes));
             match interpret(&bytes) {
@@ -268,9 +318,9 @@ pub fn read(file: &Path) -> (Found, fs::Fingerprint) {
             }
         }
         // Gone between the two looks: it is not there.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Found::Absent, None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return nothing(),
         Err(error) => (Found::Refused(format!("it cannot be read: {error}")), None),
-    }
+    })
 }
 
 fn refused(file: &Path, why: &str) -> String {
@@ -283,10 +333,43 @@ fn refused(file: &Path, why: &str) -> String {
     )
 }
 
+/// What follows, and why, from a registry that is not as it has to be.
+fn of_the_registry(file: &Path, why: &str) -> String {
+    let file = file.display();
+    format!("nothing was opened: of the workspace registry ({file}), {why}")
+}
+
+/// What is said of a list where it is not known what was opened before; then the reason.
+pub const INCOMPLETE: &str = "the list of projects is incomplete, and";
+
+/// The directories that were opened before, as one look finds them; or why a list has to be called
+/// incomplete: also where the registry is there and cannot be read now, or the state directory is a
+/// link to one that is away. (A word would name another project then.)
+pub fn opened() -> Result<Vec<PathBuf>, String> {
+    let Ok(file) = file() else {
+        return Ok(Vec::new());
+    };
+    let why = |error| of_the_registry(&file, &format!("it cannot be read: {error}"));
+    directories(&look(&file)?).map_err(why)
+}
+
+/// The directories that were opened before. (Of a registry that is not taken whole, what `discover`
+/// makes of it.)
+pub fn directories(found: &Found) -> std::io::Result<Vec<PathBuf>> {
+    Ok(match found {
+        Found::Whole(registry) => {
+            let path = |name| registry.path_of(name).flatten().unwrap_or_default();
+            registry.names().map(path).map(PathBuf::from).collect()
+        }
+        Found::Refused(_) => discover::paths_in(&discover::read_registry()?),
+        Found::Absent => Vec::new(),
+    })
+}
+
 /// The registry as it is now, for a decision that must not be made on a registry this
 /// program would refuse to write: `Ok(None)` when there is none yet.
 pub fn load(file: &Path) -> Result<Option<Registry>, String> {
-    match read(file).0 {
+    match look(file)? {
         Found::Absent => Ok(None),
         Found::Whole(registry) => Ok(Some(registry)),
         Found::Refused(why) => Err(refused(file, &why)),
@@ -298,8 +381,7 @@ pub fn load(file: &Path) -> Result<Option<Registry>, String> {
 /// before this returns. Only a file named `workspaces.json` is written: the lock's registry is
 /// that file of the directory it locks, and any other name would be another file.
 ///
-/// `check` and `meanwhile` are `write`'s. `Err` means the file is as some writer left it and
-/// this one changed nothing.
+/// `check` and `meanwhile` are `write`'s, and so is what `Err` means.
 pub fn record_at(
     file: &Path,
     session: &str,
@@ -349,8 +431,9 @@ pub fn record_also_at(
 /// prepared and before the file is looked at again; it does nothing outside tests, where it
 /// is another writer arriving at that moment.
 ///
-/// `Err` means the file is as some writer left it and this one changed nothing: no
-/// session is then started and nothing is handed back to the shell.
+/// `Err` means that nothing was recorded: no session is then started and nothing is handed back to
+/// the shell. The file is as some writer left it, unless its replacement itself failed and took the
+/// old one away: then the message says what became of the new one.
 pub fn write(
     guard: &Guard,
     session: &str,
@@ -363,9 +446,10 @@ pub fn write(
     let file = guard.registry();
     let shown = guard.shown_registry();
     for attempt in 1..=ATTEMPTS {
-        let (found, seen) = read(&file);
+        let (found, seen) = under(guard)?;
         lock::held_for_a_test();
         let mut registry = match found {
+            Found::Absent if attempt > 1 => return Err(refused(&shown, "it has gone meanwhile")),
             Found::Absent => {
                 check(None)?;
                 Registry {
@@ -392,7 +476,8 @@ pub fn write(
             }
             Ok(()) => read_fingerprint(&file) == seen,
         };
-        let written = fs::atomic_write_if(&file, &bytes, None, &mut unchanged);
+        let (dir, was_there) = (guard.established(), seen.is_some());
+        let written = fs::replace([dir; 2], &file, &bytes, None, was_there, &mut unchanged);
         match written {
             Ok(true) => return Ok(()),
             Ok(false) => {
@@ -422,8 +507,81 @@ pub fn write(
 }
 
 fn read_fingerprint(file: &Path) -> fs::Fingerprint {
-    match std::fs::read(file) {
+    match fs::at_last(|| std::fs::read(file)) {
         Ok(bytes) => fs::fingerprint(file, Some(&bytes)),
         Err(_) => fs::fingerprint(file, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WHEN: &str = "2026-01-01T00:00:00+00:00";
+
+    fn document(names: &[&str]) -> String {
+        let mut workspaces = serde_json::Map::new();
+        for name in names {
+            let entry = serde_json::json!({"path": format!("/p/{name}"), "opened": WHEN});
+            workspaces.insert(name.to_string(), entry);
+        }
+        serde_json::json!({"version": 1, "workspaces": workspaces}).to_string()
+    }
+
+    /// The registry is changed by something else while its replacement is prepared, and is gone when it is
+    /// read for the next try (Windows keeps the name of a removed file until the last handle is closed, so
+    /// that it need not be gone at the look before): it was there, so no other one is begun.
+    #[test]
+    fn a_registry_that_goes_between_two_tries_is_not_begun_anew() {
+        let dir = fs::Scratch::new("ws-registry-").unwrap();
+        let file = dir.0.join(lock::REGISTRY);
+        std::fs::write(&file, document(&["alpha", "beta"])).unwrap();
+        assert!(matches!(read(&file).0, Found::Whole(_)));
+        let to_remove = file.clone();
+        fs::cut_short::afterwards(move || std::fs::remove_file(&to_remove).unwrap());
+        let mut tries = Vec::new();
+        let mut meanwhile = |attempt| {
+            tries.push(attempt);
+            if attempt == 1 {
+                std::fs::write(&file, document(&["alpha", "beta", "other"])).unwrap();
+            }
+        };
+        let ended = record_at(
+            &file,
+            "gamma",
+            "/p/gamma",
+            WHEN,
+            &|_| Ok(()),
+            &mut meanwhile,
+        );
+        assert!(!file.exists(), "another was begun: {ended:?}");
+        assert!(ended.is_err());
+        assert_eq!(tries, [1]);
+    }
+
+    /// The name goes and comes back, again and again: that is never something there which is no file (it
+    /// would not be waited for).
+    #[cfg(unix)]
+    #[test]
+    fn a_registry_that_is_gone_for_an_instant_is_not_called_something_else() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = fs::Scratch::new("ws-registry-").unwrap();
+        let (file, aside) = (dir.0.join(lock::REGISTRY), dir.0.join("aside"));
+        std::fs::write(&file, document(&["alpha"])).unwrap();
+        let is_over = AtomicBool::new(false);
+        let wrong = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    std::fs::rename(&file, &aside).unwrap();
+                    std::fs::rename(&aside, &file).unwrap();
+                }
+            });
+            let is_wrong =
+                |it: &Found| matches!(it, Found::Refused(why) if why.contains("not a file"));
+            let wrong = (0..5_000).filter(|_| is_wrong(&read(&file).0)).count();
+            is_over.store(true, Ordering::Relaxed);
+            wrong
+        });
+        assert_eq!(wrong, 0);
     }
 }

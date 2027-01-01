@@ -222,15 +222,32 @@ impl Item {
 #[derive(Debug, Default)]
 pub struct Model {
     pub entries: Vec<Rc<Entry>>,
+    /// Both sides of every other entry (a link, or a file that mise tracks, whose source is empty): `ws`
+    /// leaves those to mise.
+    pub others: Vec<PathBuf>,
     pub items: Vec<Item>,
     /// Line and block edits mise has not applied.
     pub edits: Vec<Value>,
     /// Why the model could not be built. Not empty means: nothing is known about any file.
     pub errors: Vec<String>,
+    /// The config root that mise named in the very answer that this was built from.
+    pub root: Option<String>,
     pub status_ok: bool,
 }
 
+/// What is not said of a block that differs: nothing here compares what lies between the lines that mark one.
+const MARKED: &str = ", but an edit inside a marked block is not looked for, and is lost";
+
 impl Model {
+    /// How many files were looked at, with what is `said` of them, and what that is not said of.
+    pub fn checked(&self, said: &str) -> String {
+        let files = self.items.len();
+        // (mise says "missing" of a line, and of a block that is not in the file: nothing is lost there.)
+        let differs = self.edits.iter().any(|edit| edit["state"] != "missing");
+        let but = if differs { MARKED } else { "" };
+        format!("{files} managed file(s){said}{but}")
+    }
+
     /// The items that are not in sync.
     pub fn pending(&self) -> Vec<&Item> {
         self.items
@@ -249,6 +266,8 @@ impl Model {
                 continue;
             }
             match render(&item.entry, item.live_data.as_deref()) {
+                // (mise's words are about the file as it was then, and not as it was read before.)
+                Ok(_) if !fs::is_as_seen(&item.seen[0]) => item.note = fs::SAVED.into(),
                 Ok(rendered) => {
                     item.intended = Some(rendered);
                     item.intended_known = true;
@@ -443,8 +462,18 @@ pub fn key(path: &Path, home: &Path) -> Result<String> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What mise says to a unit test, which starts none.
+    pub(crate) static SAID: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
 /// `mise -C <home> dot status --json`, or why it could not be had.
 pub fn status() -> std::result::Result<Value, String> {
+    #[cfg(test)]
+    if let Some(said) = SAID.with_borrow(Clone::clone) {
+        return Ok(said);
+    }
     let argv = process::mise_argv(["dot", "status", "--json"]).map_err(|e| format!("{e:#}"))?;
     let out = match Command::new(&argv[0])
         .args(&argv[1..])
@@ -565,6 +594,36 @@ pub struct Load<'a> {
     pub home: &'a Path,
 }
 
+/// What is managed, as mise and the files say now, with the template files confirmed.
+pub fn look(store: &Store, home: &Path) -> Model {
+    confirmed(load(store, Load { status: None, home }), store, home)
+}
+
+/// `first`, where each template file that counts as deployed is what mise deployed. mise says that one is applied,
+/// and its live file is read only after that: what a person saved in between would pass for mise's. So where the
+/// baseline does not hold what was read, mise is asked once more and the file read again, and only one that was the
+/// same before and after is taken for mise's.
+pub fn confirmed(first: Model, store: &Store, home: &Path) -> Model {
+    let is_unsure = |item: &Item| {
+        item.entry.template() && item.entry.state == "applied" && item.live_data != item.base
+    };
+    let unsure = first.items.iter().filter(|it| is_unsure(it));
+    let before: Vec<_> = unsure.map(|it| it.seen[0].clone()).collect();
+    if before.is_empty() {
+        return first;
+    }
+    let mut model = load(store, Load { status: None, home });
+    // (What the first answer was about counts too, where there is no second one.)
+    model.root = model.root.or(first.root);
+    for item in &mut model.items {
+        if is_unsure(item) && !before.contains(&item.seen[0]) {
+            item.intended_known = false;
+            item.note = "it was changed while mise was asked about it".into();
+        }
+    }
+    model
+}
+
 pub fn load(store: &Store, how: Load) -> Model {
     let mut model = Model::default();
     let doc = match how.status {
@@ -578,6 +637,7 @@ pub fn load(store: &Store, how: Load) -> Model {
         },
     };
     model.status_ok = true;
+    model.root = super::apply::config_root(&doc).map(str::to_string);
     if let Err(error) = build(&mut model, store, &doc, how.home) {
         // A file could not be read or keyed: nothing can be said about any of them.
         model.errors.push(format!("{error:#}"));
@@ -712,6 +772,8 @@ fn build(model: &mut Model, store: &Store, doc: &Value, home: &Path) -> Result<(
             target,
         });
         if entry.mode != "copy" && entry.mode != "template" {
+            let sides = [&entry.path, &entry.source];
+            model.others.extend(sides.map(PathBuf::clone));
             continue; // symlink and track entries: mise's own history covers `track`
         }
         if entry.template() && entry.source.is_dir() {
@@ -777,7 +839,7 @@ fn excludes(
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    fs::read_bytes(path).with_context(|| format!("can't read {}", path.display()))
+    fs::at_last(|| fs::read_bytes(path)).with_context(|| format!("can't read {}", path.display()))
 }
 
 /// Refuse a live path that is there but is not what the repo has: a directory where the repo
@@ -843,8 +905,11 @@ fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
     ];
     if entry.state == "source_missing" {
         return Ok(item);
-    }
-    if !entry.template() {
+    } else if source.is_none() && (entry.state != "applied" || item.live_data.is_some()) {
+        // (As in `dir_items`: what nobody could look at is not what the repo has no more. It counts as that where mise had
+        // called both sides the same and neither is there by now: nothing is lost by it.)
+        bail!("{} is not there", entry.source.display());
+    } else if !entry.template() {
         item.intended = source;
         item.intended_known = true;
     } else if entry.state == "applied" {
@@ -864,7 +929,8 @@ fn file_item(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Item> {
 /// managed and is never listed.
 fn dir_items(entry: &Rc<Entry>, store: &Store, home: &Path) -> Result<Vec<Item>> {
     let mut rels: BTreeSet<String> = BTreeSet::new();
-    if entry.source.is_dir() {
+    // (One that is not there now, though mise does not call it missing, is not an empty one.)
+    if entry.state != "source_missing" || entry.source.is_dir() {
         walk(entry, &entry.source, "", &mut rels)?;
     }
     right_kind(&entry.path, true, home)?;
@@ -930,8 +996,7 @@ fn join_rel(root: &Path, rel: &str) -> PathBuf {
 /// The files under `dir`, as `/`-separated paths from the entry's source. A directory whose
 /// name is excluded is not entered; a symbolic link to a directory is not followed.
 fn walk(entry: &Entry, dir: &Path, rel_dir: &str, rels: &mut BTreeSet<String>) -> Result<()> {
-    for found in std::fs::read_dir(dir).with_context(|| format!("can't list {}", dir.display()))? {
-        let found = found?;
+    for found in fs::entries(dir).with_context(|| format!("can't list {}", dir.display()))? {
         let Some(name) = found.file_name().to_str().map(str::to_string) else {
             bail!(
                 "{} has a name that is not valid UTF-8, so it cannot be given a baseline",
@@ -1006,13 +1071,12 @@ pub fn record_agreed(model: &Model, store: &mut Store, how: &str) -> usize {
 /// matches the repo, the baseline holds it, or the apply leaves it alone.
 pub fn at_risk(item: &Item) -> Option<&'static str> {
     let live = item.live_data.as_ref()?;
-    if item.class() == Class::SourceMissing {
+    // (As it was read, not as it is by now: the answer is the same each time, and who looks again sees the change.)
+    let was_there = item.seen.get(1).is_none_or(|(_, seen)| seen.is_some());
+    if item.class() == Class::SourceMissing && !was_there {
         return None; // mise refuses the whole apply and writes nothing
     }
     if item.intended_known && item.intended.as_ref() == Some(live) {
-        return None;
-    }
-    if item.entry.template() && item.entry.state == "applied" {
         return None;
     }
     if item.has_base && item.base.as_ref() == Some(live) {
@@ -1030,7 +1094,7 @@ pub fn at_risk(item: &Item) -> Option<&'static str> {
 
 /// Before an apply: back up every live file the apply would overwrite and the baseline does
 /// not already hold (`at_risk`). Returns the set, and each such file that could not be backed
-/// up with why; one failure does not stop the others.
+/// up, or that is not as it was read any more, with why; one failure does not stop the others.
 pub fn snapshot(model: &Model, store_root: &Path) -> Result<(BackupSet, Vec<(PathBuf, String)>)> {
     let home = paths::home()?;
     let mut set = BackupSet::new(store_root, "pre-apply", &paths::repo()?, &home);
@@ -1041,6 +1105,10 @@ pub fn snapshot(model: &Model, store_root: &Path) -> Result<(BackupSet, Vec<(Pat
             failed.push((item.live.clone(), describe(&error)));
         }
     }
+    // (To keep them takes a while. What was saved meanwhile, in any of the files, is in no copy.)
+    let seen = model.items.iter().flat_map(|it| &it.seen);
+    let changed = seen.filter(|it| !fs::is_as_seen(it));
+    failed.extend(changed.map(|(path, _)| (path.clone(), fs::SAVED.to_string())));
     Ok((set, failed))
 }
 
@@ -1089,6 +1157,7 @@ mod tests {
             assert_eq!(no_hunk(said), Err(why.to_string()), "{said:?}");
         }
     }
+    use super::super::reconcile::tests::in_a_process_of_its_own;
     use serde_json::json;
 
     /// A scratch home with a checkout, a state directory and helpers to describe entries.
@@ -1167,6 +1236,127 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// A source whose listing fails, before its first entry or after some of them, or that of a directory in it, was not
+    /// looked through. That is an error of the whole check, and never taken for what was seen until then. (Where the
+    /// check can't run for another reason: `a_listing_that_ends_early_is_no_listing`, in `apply`.)
+    #[test]
+    fn a_source_that_is_not_listed_to_its_end_is_an_error() {
+        let s = Scratch::new("cut-short");
+        let source = s.repo().join("dotfiles/d");
+        for at in ["one", "two", "in/one", "in/two", "in/side/one"] {
+            s.write(&source.join(at), b"the repo's\n");
+        }
+        let store = s.store();
+        let status = s.status(&[("~/d", "dotfiles/d", "copy", "differs")], &[]);
+        let whole = s.load(&store, status.clone());
+        assert_eq!((whole.errors.len(), whole.items.len()), (0, 5));
+        let mut wrong = Vec::new();
+        for cut in [
+            source.clone(),
+            source.join("in"),
+            source.join("in").join("side"),
+        ] {
+            let all = std::fs::read_dir(&cut).unwrap().count();
+            for seen in 0..=all {
+                for kind in [
+                    std::io::ErrorKind::PermissionDenied,
+                    std::io::ErrorKind::NotFound,
+                    std::io::ErrorKind::Other,
+                ] {
+                    let model =
+                        fs::cut_short::listing(&cut, seen, kind, || s.load(&store, status.clone()));
+                    if model.status_ok || model.errors.is_empty() || !model.items.is_empty() {
+                        wrong.push((cut.clone(), seen, kind, model.items.len()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of them: {wrong:#?}", wrong.len());
+    }
+
+    /// mise says that a source is missing. Whether it was is told by what was read, each time the same: one that comes or
+    /// goes after that is a change, for whoever looks again.
+    #[test]
+    fn a_source_that_comes_back_meanwhile_is_a_change() {
+        // (A backup asks where the home is, and another unit test changes that for the whole process.)
+        if in_a_process_of_its_own("model", "a_source_that_comes_back_meanwhile_is_a_change")
+            .is_none()
+        {
+            return;
+        }
+        for is_there in [false, true] {
+            let s = Scratch::new(&format!("comes-back-{is_there}"));
+            let source = s.repo().join("dotfiles").join("a");
+            s.write(&s.home().join(".a"), b"an edit\n");
+            if is_there {
+                s.write(&source, b"a\n");
+            }
+            let store = s.store();
+            let entries = [("~/.a", "dotfiles/a", "copy", "source_missing")];
+            let model = s.load(&store, s.status(&entries, &[]));
+            assert!(model.errors.is_empty(), "{:?}", model.errors);
+            assert_eq!(at_risk(&model.items[0]).is_some(), is_there);
+            if is_there {
+                std::fs::remove_file(&source).unwrap();
+            } else {
+                s.write(&source, b"a\n");
+            }
+            assert_eq!(at_risk(&model.items[0]).is_some(), is_there);
+            let (set, failed) = snapshot(&model, store.root()).unwrap();
+            assert_eq!(set.saved.len(), usize::from(is_there));
+            assert_eq!(failed, [(source, fs::SAVED.to_string())]);
+        }
+    }
+
+    /// To keep the copies takes a while, and in it a person saves a file: the one that a copy was just made of, one
+    /// that was as it is in the repo, or that one's source. No copy has it, so it counts as one that failed.
+    #[test]
+    fn what_is_saved_while_the_copies_are_made_is_not_backed_up() {
+        // (A backup asks where the home is, and another unit test changes that for the whole process.)
+        if in_a_process_of_its_own(
+            "model",
+            "what_is_saved_while_the_copies_are_made_is_not_backed_up",
+        )
+        .is_none()
+        {
+            return;
+        }
+        for saved in [
+            None,
+            Some("home/.a"),
+            Some("home/.b"),
+            Some("home/.config/mise/dotfiles/b"),
+        ] {
+            let s = Scratch::new(&format!(
+                "copies-{}",
+                saved.unwrap_or("none").replace(['/', '.'], "-")
+            ));
+            for (name, live) in [("a", "an edit\n"), ("b", "b\n")] {
+                s.write(
+                    &s.repo().join("dotfiles").join(name),
+                    format!("{name}\n").as_bytes(),
+                );
+                s.write(&s.home().join(format!(".{name}")), live.as_bytes());
+            }
+            let entries = ["a", "b"].map(|name| (format!("~/.{name}"), format!("dotfiles/{name}")));
+            let entries = entries
+                .each_ref()
+                .map(|(at, from)| (&at[..], &from[..], "copy", "differs"));
+            let store = s.store();
+            let model = s.load(&store, s.status(&entries, &[]));
+            assert!(model.errors.is_empty(), "{:?}", model.errors);
+            if let Some(path) = saved.map(|path| s.dir.join(path)) {
+                fs::cut_short::meanwhile(move || {
+                    std::fs::write(path, "saved meanwhile\n").unwrap()
+                });
+            }
+            let (set, failed) = snapshot(&model, store.root()).unwrap();
+            assert_eq!(set.saved.len(), 1, "{saved:?}");
+            let expected = saved.map(|path| (s.dir.join(path), fs::SAVED.to_string()));
+            assert_eq!(failed, expected.into_iter().collect::<Vec<_>>());
         }
     }
 

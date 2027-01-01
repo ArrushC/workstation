@@ -92,6 +92,17 @@
   Never `/`, a whole home directory, `/mnt`, a network share, or a link into an unknown place.
   `--exclude` and `--one-file-system` are no substitute. A place that is not known, or access
   outside these bounds: stop and report. This holds for every delegated agent and reviewer.
+- **A demonstration with the real mise runs in a sandbox** (the owner's rule, 2026-12-31, after one whose scratch
+  world lay below the real home read the live config and ran `tasks/update`, so `git pull`, in the live checkout;
+  phase 3 evidence, "A demonstration that reached the live checkout"). A scratch `HOME` and scratch mise directories
+  are no isolation: mise reads every config above the working directory, and a task finds its checkout by its own path.
+  - Prevention, not detection: the real home, the live checkout and the network are absent (bubblewrap), everything
+    mounted is read-only but the one world, the repository is an independent clone (a linked worktree shares the live
+    `.git`), and remotes are made-up local ones. Show with a decoy that an escape is refused before it changes anything.
+  - Before each changing command, ask the real mise which configs, tasks and dotfiles it finds from there
+    (`config ls`, `tasks ls`, `dot status`, all `--json`): each has to lie in the world.
+  - A commit runs the hook with the live config, and `mise run` installs what a config pins and the store lacks: set
+    `MISE_TASK_RUN_AUTO_INSTALL=false` for it.
 - **Real `$HOME`:** agents never run `mise dot apply`, `wsa` or a bulk `mise bootstrap` against the
   real `$HOME` or host. Render into a scratch `$HOME` (`docs/claude/verification.md`) and hand real
   applies and sudo steps to the user.
@@ -137,7 +148,11 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   be backed up, the pinned binary missing, not installable, not startable or killed, and on
   Windows `pwsh` not starting (`|| exit /b 3`). `WS_NO_BACKUP=1` is the way past for one run;
   `WS_BACKED_UP=1` skips it: wsa and reconcile set it after backing up themselves (and stopping
-  if they can't).
+  if they can't). Neither is a way past a baseline index that is interrupted or there and unreadable, a
+  state directory that can't be looked at, a home that isn't known or isn't UTF-8 (0.3.1, `store::refuses`,
+  asked before both), or copies of private files that an older `ws` left in a source (`reconcile::discloses`:
+  so with `WS_BACKED_UP=1` the hook still asks mise what it manages, and only makes no backup). Where the check
+  can't run, a variable means "without a backup" and no more: the copies are looked for by `reconcile::sources`.
 - The four hook files are the forms the pinned `ws` knows, byte for byte: `tasks/dotfiles-
   snapshot`, `tasks/dotfiles-baseline`, `scripts/ws-dotfiles-snapshot.ps1`, `scripts/ws-dotfiles-
   baseline.ps1` are copies of `crates/ws/src/hooks/` (`check_ws_hooks`), and the two
@@ -654,6 +669,87 @@ mise always discovers them from the real home; `MISE_CONFIG_DIR` doesn't redirec
   (`File::try_lock`) while it re-reads, merges, writes and cleans up, never across a prompt. An index
   ws can't use is never overwritten unseen: damaged is kept as `baseline.json.damaged-*` at the
   next save (blob cleanup pauses while one exists), another version or home is read-only.
+- A replacement that failed (0.3.1, `core::fs::replace`, all three `atomic_write*`): the temporary
+  file goes only if the old one is *known* to have survived (same identity and same bytes, opened
+  without following a link); otherwise it is kept and the error names it. It is made exclusively as
+  `.<name>.ws-tmp-<pid>-<16 hex>`, and only what the call itself made is removed, by identity. The
+  registry or the baseline index missing with such a file beside it (0.2.0's `.ws-tmp-<pid>` too)
+  is *interrupted*, never "none yet": writers refuse under their lock, lists warn and end with 0,
+  `ws resume --json` ends with 1 and completion neither says nor waits. A reader that finds no registry (or
+  an interrupted one) where `workspaces.lock` is looks again under that lock (`registry::look`): "none yet" is
+  said only of what is seen while no writer is at it, never after a wait of some length. Without that lock file
+  nothing is waited for and none is made. A directory that can't be listed is no "there are none" (`fs::entries`), and a
+  registry or index that goes after it was read is not begun anew: what was read is kept as a candidate.
+  `ws` never chooses, restores or removes a candidate; it reads each with a limit and names the command,
+  `ws baseline put-back <digest>` (`fs::put_back`; the registry and the index, each under its lock): a
+  copy of exactly those bytes, never over anything, read again afterwards; the candidate stays. The tests
+  run that command as printed, in a closed world: change its text only with them.
+- What gets the name is the file that was made, not what has its name by then: Windows renames it by its
+  own handle, which lets nobody else write to it; Linux links it through `/proc/self/fd` where nothing is
+  there, and over something it renames by name and then asks the system which file that was (a swap in
+  between is reported, not prevented). A retry (Windows, 1 s) only over nothing or over the same file.
+- Reconcile writes a source by way of the checkout's root and a deployed file beside itself, and keeps what
+  could not be put in place in `<state>/dotfiles/kept` (0700): never leave a copy in a directory that mise
+  copies whole; where the root is on another file system the write fails, never a fallback beside the file. A
+  file saved while it was written stays (`fs::atomic_write_by`, `remove_seen`): compared whole, however large,
+  right before the change, and "can't be compared" is never "unchanged". A person's work on a
+  conflict lies in `kept/resolve-*` until it is written (a template's stays after that, too): from before the
+  editor is opened only `reconcile::settle` removes it, so a panic doesn't either.
+- A project named by a word is looked up only with a registry that could be read (`registry::opened`):
+  without its entries an exact name can match another project in part.
+- While the baseline index is interrupted nothing changes a managed dotfile, its source, the index or
+  a blob: `store::refuses` has to be asked first *and* right before each change (a session can be older
+  than the interruption). A new command, key, option or palette action that writes one asks it too. Blob cleanup
+  also stops while any candidate index lies beside a good one: another choice may need the blobs.
+- No copy of a dotfile goes into a state directory that lies in the checkout or a managed directory (0.3.1,
+  `reconcile::exposed`: links followed, those of its `backups` and `blobs` too, case ignored, what can't be told
+  counts as inside): asked again right before each copy and each save of the baseline, after whatever takes time
+  (`reconcile::placed`, the apply's `check`). A new command that writes one asks it.
+  Not asked by `put-back`, `.seen` and the locks (no contents in them), the registry, notes and run records.
+  Copies that an older `ws` left in a source are known by name only (`reconcile::discloses`: a set's directory, a
+  name that is the content's SHA-256, `.<sha>.ws-tmp-*`); `ws apply` and the hook then stop before they show, ask
+  or copy anything, and `reconcile::carry_out` (each item that deploys) and `ws edit --apply` refuse. Where the check
+  can't run, `reconcile::sources` names what to look at: the sources that mise gives or, where it gives none for an
+  entry or a word, the whole checkout (but for its `.git/lfs`, whose files have their digest for a name, too). Known limit: a
+  source outside the checkout that mise doesn't name; and mise's own `mise dot edit --apply` runs no hook. Anything new
+  that deploys asks it, and passes mise no option that changes what is deployed from where (`apply::refused_argument`:
+  `-C`, `-E`, `-P`, `-s` and their long names). Never moved or deleted by `ws`; a copy's path may be named, its contents
+  never. An entry with the mode `symlink`, `symlink-each` or `track` isn't covered; `track` isn't to be used here before that is decided
+  (mise puts the file into its own history at a mere `dot status`).
+- Clean-up never goes by way of a link (0.3.1): `backup::prune` and `Store::clean_blobs` remove nothing where the
+  store, `backups` or `blobs` is one (a junction too), nor what isn't named as theirs. The state directory itself
+  may be a link (the owner's decision on #248).
+- `mise -C <home>` makes text of the path: with a home that isn't UTF-8 mise works with the directory of the
+  converted name, whose checkout would say which restic runs and with what. What changes dotfiles asks
+  `store::refuses` first, and `process::mise_argv`, which every start of mise with the home goes through, refuses such a
+  home. Write no `-C` of your own beside it. Not through it, older: the palette's list of tasks. `ws services`, and
+  `ws open`'s list of a project's tasks, start mise in the project and give it no home.
+- "No local edit would be overwritten" is said of files. An edit between a block entry's marks isn't looked for:
+  where such an entry differs, the message says that (`Model::checked`). Full protection is a later release's.
+- mise calling a template applied says nothing of the bytes that are read after it. What records or judges a
+  deployed file takes `model::look`, not `load`: it asks mise again where such a file isn't what is on record. The
+  checkout is checked in the answer that is judged (`Model::root`); one that names none keeps the earlier one's.
+- WSL 2 finds no renamed file on a disk of Windows as long as anything holds it (measured on hosted WSL, kernel 6.18):
+  `fs::replace` holds the new file while it is looked at, so that its number isn't given to another, and lets go of it
+  on Unix where nothing has the name. Another process can still hold it then: so after a rename that the system called
+  done, and only while nothing at all has the name, it looks again every 10 ms for at most a second (evidence, k1).
+  Never write again there, never wait after a rename that failed or for what is there. No test on Linux or in WSL 1
+  shows it; the unit tests play it. What was written is written once more, beside it, *before* it waits, and where that
+  can't be done it doesn't wait (m4): never a wait without a whole copy. The copy goes once the file itself was read at
+  its place; where another file has the name, or nothing can be read, it stays and is named. Once the rename is done the
+  file's first name is forgotten: what is found there could be the hidden file itself. Where no copy can be made, an empty
+  `.<name>.ws-tmp-0`, a name that no file had, says so to the next `ws` (registry and index only). Between the rename and
+  that copy lie some milliseconds without one. Whatever takes time (`in_full`) comes before `still()`: only a look at
+  the new file and the rename lie between.
+- `fs::replace` says "done" also where another file has the name by then, or where it can't be read: the rename had
+  succeeded. Only `put_back` has read the chosen bytes at their place. Don't take the first for the second.
+- An action of reconcile holds `reconcile.lock` (`Store::lock_changes`) from its check to its save, mise's own
+  apply included, and takes `baseline.lock` only inside it. `ws apply`, `ws edit`, the hooks and `apply_edit` (a
+  `line` or `block` entry) don't take it (on
+  Linux `ws apply` becomes mise, so nothing of ws is left to hold it). That is why what a person made of a
+  *template's* conflict stays in `kept` even once it is written: the live file is its only other place.
+- `WS_DEBUG_REPLACE=<refused|gone|killed|late>:<name or path end>` makes one replacement fail, in debug
+  builds only, like every `WS_DEBUG_*`: a release build holds none of these names.
 - A reconcile Plan carries the fingerprints (`core::fs::fingerprint`: sha256 + st_mode, or missing) of
   every file its Item read (live, source; a template's `.tera`, not its variables); `execute`
   refuses if any changed, and backs up the bytes it checked. (`ws apply`'s recheck, above, goes

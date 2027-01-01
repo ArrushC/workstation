@@ -27,12 +27,22 @@ pub enum Selected {
 
 /// The project `open` is of.
 pub fn choose(open: &Open, prefs: &toml::Table) -> Result<Selected, String> {
-    let projects = open::named(discover::discover(prefs))?;
+    // (One look at the registry for what there is to choose from: it waits for a writer that is
+    // replacing it.)
+    let opened = super::registry::opened();
+    let incomplete = opened.clone().err();
+    let projects = open::named(discover::discover(prefs, opened.unwrap_or_default()))?;
     // (An empty word is no word, as the Python takes it.)
     let Some(word) = open.project.as_deref().filter(|word| !word.is_empty()) else {
-        return pick(projects, "");
+        return pick(projects, "", incomplete);
     };
-    match open::resolve(word, &projects) {
+    let found = open::resolve(word, &projects);
+    // (Without the registry's entries it cannot be told which project a word names.)
+    let is_a_choice = matches!(&found, Resolved::Among(some) if !some.is_empty());
+    if let Some(why) = incomplete.as_ref().filter(|_| !is_a_choice) {
+        return Err(why.clone());
+    }
+    match found {
         Resolved::One(project) => {
             let as_path = if word.starts_with('~') {
                 discover::expand(word)
@@ -49,7 +59,7 @@ pub fn choose(open: &Open, prefs: &toml::Table) -> Result<Selected, String> {
             ));
             Ok(Selected::Done(1))
         }
-        Resolved::Among(candidates) => pick(open::named(candidates)?, word),
+        Resolved::Among(candidates) => pick(open::named(candidates)?, word, incomplete),
     }
 }
 
@@ -76,8 +86,15 @@ fn row(named: &Named, state: &str, color: bool) -> String {
     )
 }
 
-/// One of `projects`, picked by a person; or, with nobody to ask or no fzf, the list.
-fn pick(projects: Vec<Named>, query: &str) -> Result<Selected, String> {
+/// One of `projects`, picked by a person; or, with nobody to ask or no fzf, the list. `incomplete`:
+/// why it has to be called so, if it has to be.
+fn pick(projects: Vec<Named>, query: &str, incomplete: Option<String>) -> Result<Selected, String> {
+    let is_a_list = !term::interactive() || crate::core::process::which("fzf").is_none();
+    match incomplete {
+        Some(why) if is_a_list => term::warn(&format!("{} {why}", super::registry::INCOMPLETE)),
+        Some(why) => return Err(why),
+        None => {}
+    }
     let live = sessions::sessions();
     let projects = open::ordered(projects, &live, &open::opened());
     if projects.is_empty() {
@@ -87,7 +104,7 @@ fn pick(projects: Vec<Named>, query: &str) -> Result<Selected, String> {
         );
         return Ok(Selected::Done(0));
     }
-    if !term::interactive() || crate::core::process::which("fzf").is_none() {
+    if is_a_list {
         let mut out = String::new();
         for named in &projects {
             out.push_str(&format!(

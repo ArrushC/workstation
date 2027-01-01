@@ -131,11 +131,27 @@ fn a_check_that_cant_run_for_want_of_mise_stops_the_apply() {
     assert!(seen.err.contains("PRE-APPLY CHECK FAILED"), "{seen:?}");
 }
 
+/// Changed with the owner's decision of 2027-01-01: the override is about backups alone. Where mise does not say what it
+/// would deploy, nobody can tell whether private files are among it, and the apply is stopped all the same.
 #[test]
-fn the_override_goes_ahead_and_says_so_every_time() {
-    // The check cannot run.
-    let host = Host::with_a_local_edit("override-check");
+fn the_override_goes_ahead_without_a_backup_and_never_without_an_inventory() {
+    // The check cannot run, as mise does not say what it manages.
+    let host = Host::with_a_local_edit("override-no-inventory");
     host.mise_says("not json", 0);
+    let seen = Seen::of(
+        host.ws(&["baseline", "snapshot"])
+            .env("WS_NO_BACKUP", "1")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(seen.code, 3, "{seen:?}");
+    assert!(seen.err.contains("PRE-APPLY CHECK FAILED"), "{seen:?}");
+    assert!(!seen.err.contains("goes ahead"), "{seen:?}");
+    // The check cannot run, and mise says what it manages.
+    let host = Host::with_a_local_edit("override-check");
+    let live = host.home().join(".rc");
+    std::fs::remove_file(&live).unwrap();
+    host.write(&live.join("notes.txt"), b"precious\n");
     let seen = Seen::of(
         host.ws(&["baseline", "snapshot"])
             .env("WS_NO_BACKUP", "1")
@@ -377,6 +393,9 @@ fn a_status_of_the_wrong_shape_stops_the_apply() {
 
 /// With a local edit present, a status that does not say everything the check relies on must
 /// stop the apply: an entry that cannot be read is not a file that is safe.
+///
+/// Changed with the owner's decision of 2027-01-01: the override goes past that only where each source is named all the
+/// same (`NAMED`). Where one is not, nobody can tell whether private files would be deployed, and no variable helps.
 #[test]
 fn an_incomplete_or_malformed_status_entry_stops_the_apply() {
     let entry = |change: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| -> String {
@@ -393,58 +412,69 @@ fn an_incomplete_or_malformed_status_entry_stops_the_apply() {
         e.remove("source");
         e.remove("origin");
     };
-    let cases: Vec<(&str, String)> = vec![
+    const NAMED: bool = true;
+    const UNKNOWN: bool = false;
+    let cases: Vec<(&str, bool, String)> = vec![
         (
             "no state",
+            NAMED,
             entry(&|e| {
                 e.remove("state");
             }),
         ),
         (
             "an empty state",
+            NAMED,
             entry(&|e| {
                 e.insert("state".into(), "".into());
             }),
         ),
         (
             "a state ws cannot judge",
+            NAMED,
             entry(&|e| {
                 e.insert("state".into(), "would_remove".into());
             }),
         ),
         (
             "a state that is not text",
+            NAMED,
             entry(&|e| {
                 e.insert("state".into(), serde_json::json!(1));
             }),
         ),
         (
             "no mode",
+            NAMED,
             entry(&|e| {
                 e.remove("mode");
             }),
         ),
         (
             "a mode ws does not know",
+            NAMED,
             entry(&|e| {
                 e.insert("mode".into(), "merge".into());
             }),
         ),
         (
             "no target",
+            NAMED,
             entry(&|e| {
                 e.remove("target");
             }),
         ),
         (
             "an empty target",
+            NAMED,
             entry(&|e| {
                 e.insert("target".into(), "".into());
             }),
         ),
-        ("no source at all", entry(no_source)),
+        ("no source at all", UNKNOWN, entry(no_source)),
         (
             "empty sources",
+            UNKNOWN,
             entry(&|e| {
                 e.insert("source".into(), "".into());
                 e.insert("origin".into(), serde_json::json!({"source": ""}));
@@ -452,30 +482,35 @@ fn an_incomplete_or_malformed_status_entry_stops_the_apply() {
         ),
         (
             "a source that is not text",
+            NAMED,
             entry(&|e| {
                 e.insert("source".into(), serde_json::json!([1]));
             }),
         ),
         (
             "an origin that is not an object",
+            NAMED,
             entry(&|e| {
                 e.insert("origin".into(), "x".into());
             }),
         ),
         (
             "an entry that is not an object",
+            UNKNOWN,
             "{\"files\": [\"~/.rc\"], \"edits\": []}".to_string(),
         ),
         (
             "edits that are not a list",
+            NAMED,
             "{\"files\": [], \"edits\": 3}".to_string(),
         ),
         (
             "cut short",
+            UNKNOWN,
             "{\"files\": [{\"target\": \"~/.rc\", \"mode\": \"co".to_string(),
         ),
     ];
-    for (what, status) in cases {
+    for (what, is_named, status) in cases {
         let host = Host::with_a_local_edit("entry-shape");
         // The same paths as the host under test, whatever scratch directory built the entry.
         let status = status.replace("entry-shape-template", "entry-shape");
@@ -493,16 +528,18 @@ fn an_incomplete_or_malformed_status_entry_stops_the_apply() {
             b"one\nlocal\n",
             "{what}"
         );
-        // The approved override, and only that, lets the apply go ahead; and it says so.
+        // The approved override, and only that, lets the apply go ahead; and it says so. But not past sources that
+        // nobody knows.
         let seen = Seen::of(
             host.ws(&["baseline", "snapshot"])
                 .env("WS_NO_BACKUP", "1")
                 .output()
                 .unwrap(),
         );
-        assert_eq!(seen.code, 0, "{what}: {seen:?}");
-        assert!(
+        assert_eq!(seen.code, if is_named { 0 } else { 3 }, "{what}: {seen:?}");
+        assert_eq!(
             seen.err.contains("WS_NO_BACKUP=1 is set"),
+            is_named,
             "{what}: {seen:?}"
         );
         // record never fails, and records nothing from a status it could not read.

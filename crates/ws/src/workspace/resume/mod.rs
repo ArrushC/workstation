@@ -113,11 +113,19 @@ pub fn run(resume: &args::Resume) -> ExitCode {
     if let Some(text) = note {
         return notes::save(resume.project.as_deref(), text, &prefs);
     }
-    let rows = rows::rows(&prefs);
+    let (rows, is_incomplete) = rows::rows(&prefs);
     if resume.json {
-        return print(&rows::as_json(&rows));
+        let printed = print(&rows::as_json(&rows));
+        if is_incomplete {
+            return ExitCode::FAILURE;
+        }
+        return printed;
     }
     if !resume.list && term::interactive() && process::which("fzf").is_some() {
+        if is_incomplete {
+            fail("nothing was opened: what there is to pick from is incomplete");
+            return ExitCode::FAILURE;
+        }
         return picked(rows, resume, &prefs);
     }
     let lines: Vec<String> = rows.iter().map(rows::line).collect();

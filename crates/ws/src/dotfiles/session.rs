@@ -11,9 +11,9 @@ use std::process::ExitCode;
 use serde_json::Value;
 
 use super::diffs::{self, Paint};
-use super::model::{self, Class, Item, Load, Model};
+use super::model::{self, Class, Item};
 use super::reconcile::{self, Scratch, paint};
-use super::store::Store;
+use super::store::{self, Store};
 use crate::core::{process, term};
 use crate::ui::{self, Fzf};
 
@@ -177,25 +177,14 @@ impl Session<'_> {
         );
     }
 
-    fn refresh(&mut self) -> Model {
-        let mut model = model::load(
-            &self.store,
-            Load {
-                status: None,
-                home: self.home,
-            },
-        );
-        if model.errors.is_empty() {
-            model.render_templates();
-            model::record_agreed(&model, &mut self.store, "observe");
-        }
-        model
-    }
-
     fn run(mut self) -> ExitCode {
         let note = reconcile::recent_snapshot_note(self.store.root());
         loop {
-            let model = self.refresh();
+            // (And what was refused is not drawn over by the next picker.)
+            if store::refuses("this session has ended") {
+                return ExitCode::FAILURE;
+            }
+            let model = reconcile::looked_at(&mut self.store, self.home, true);
             if !model.errors.is_empty() {
                 eprintln!("ws: {}", model.errors.join("; "));
                 return ExitCode::FAILURE;
@@ -312,7 +301,7 @@ impl Session<'_> {
             "a" => self.apply_edit(edit, &path),
             "e" => {
                 let config = edit_config(edit);
-                if !config.is_empty() {
+                if !config.is_empty() && !store::refuses("nothing was opened") {
                     ui::edit(&[config.into()], self.editor.as_deref());
                 }
             }
@@ -334,25 +323,24 @@ impl Session<'_> {
                 )
             );
         };
-        let still_there = || {
-            model::status().ok().is_some_and(|doc| {
-                doc.get("edits")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .any(|now| {
-                        ["path", "edit", "origin"]
-                            .iter()
-                            .all(|field| now.get(field) == edit.get(field))
-                            && now.get("state").and_then(Value::as_str) != Some("applied")
-                    })
-            })
-        };
-        if !still_there() {
-            refuse(&format!(
+        let is_listed = || -> Result<(), String> {
+            let now = reconcile::placed(&self.store, self.home)?;
+            let is_it = |now: &Value| {
+                let mut fields = ["path", "edit", "origin"].iter();
+                fields.all(|field| now.get(field) == edit.get(field))
+            };
+            if now.edits.iter().any(is_it) {
+                return Ok(());
+            }
+            Err(format!(
                 "mise no longer lists that edit for {path} as it was shown. Look at it again."
-            ));
+            ))
+        };
+        if store::refuses("nothing was changed") {
             return;
+        }
+        if let Err(why) = is_listed() {
+            return refuse(&why);
         }
         let file = model::expand(path, self.home);
         let repo = match crate::core::paths::repo() {
@@ -389,14 +377,18 @@ impl Session<'_> {
         if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
             let _ = std::process::Command::new(program).status();
         }
+        // (The file last: both of these can take a while.)
+        let listed = is_listed();
+        let is_open = !store::refuses("nothing was changed");
         let now = crate::core::fs::read_bytes(&file);
         let unchanged = now
             .as_ref()
             .is_ok_and(|now| crate::core::fs::fingerprint(&file, now.as_deref()) == seen);
-        if !unchanged || !still_there() {
+        if listed.is_err() || !is_open || !unchanged {
             refuse(&format!(
-                "{path}, or the edit mise lists for it, changed while the backup was being written, so \
-                 mise was not run. Look at it again."
+                "{path}, the edit mise lists for it, or the baseline index changed while the backup was \
+                 being written, so mise was not run. Look at it again. {}",
+                listed.err().unwrap_or_default()
             ));
             reconcile::report_backup(&set);
             return;
@@ -493,7 +485,7 @@ impl Session<'_> {
         }
         let mut p = reconcile::plan(item, action, home);
         if p.ok && p.conflicts > 0 {
-            match reconcile::resolve_conflicts(&p, self.editor.as_deref(), home) {
+            match reconcile::resolve_conflicts(&p, &self.store, self.editor.as_deref(), home) {
                 Some(resolved) => p = resolved,
                 None => {
                     println!("merge aborted: nothing written");
@@ -511,7 +503,7 @@ impl Session<'_> {
             reconcile::execute(&mut p, &mut self.store, home, false);
             ui::pause();
         } else {
-            println!("nothing changed");
+            reconcile::declined(&mut p);
         }
     }
 }

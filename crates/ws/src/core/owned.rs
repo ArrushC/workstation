@@ -745,7 +745,7 @@ pub(crate) mod windows {
     pub use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_ATTRIBUTE_DIRECTORY as DIRECTORY,
         FILE_ATTRIBUTE_REPARSE_POINT as REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES,
+        FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
     };
 
     /// What a file is, through the handle on it: the volume and the 128-bit file id

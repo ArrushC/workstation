@@ -27,9 +27,10 @@
 //!   running (`records::runs::State::Running`); `unverified`: those a process has the
 //!   number of and nothing identifies (`Unverified`). A record whose state is unknown or
 //!   interrupted is in neither (Q.1E).
-//! - **The registry** is read whole (`registry::read`) or not used: one this program would
+//! - **The registry** is read whole (`registry::look`) or not used: one this program would
 //!   not rewrite is said once, and the rows are listed without the times it records.
-//!   Discovery reads it as `ws open` does, unchanged.
+//!   Discovery takes what it can from the same look (of one that is not used it reads the
+//!   directories once more; one that cannot be read at all adds none).
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -281,23 +282,35 @@ fn identifies(registry: &registry::Registry, session: &str, project: &Path) -> b
 
 /// Every row, in the order they are shown, with what each run's supervisor is
 /// (`records::runs::state`).
-pub fn rows(prefs: &toml::Table) -> Vec<Row> {
+pub fn rows(prefs: &toml::Table) -> (Vec<Row>, bool) {
     rows_with(prefs, &crate::records::runs::state)
 }
 
 /// `rows`, with the question "what is this running record's supervisor?" given.
-pub fn rows_with(prefs: &toml::Table, state_of: &dyn Fn(&Record) -> Option<State>) -> Vec<Row> {
+pub fn rows_with(
+    prefs: &toml::Table,
+    state_of: &dyn Fn(&Record) -> Option<State>,
+) -> (Vec<Row>, bool) {
+    let mut is_incomplete = false;
+    let mut opened = Vec::new();
     // The registry, whole or not at all.
     let recorded = match registry::file() {
-        Ok(file) => match registry::read(&file).0 {
-            registry::Found::Absent => None,
-            registry::Found::Whole(registry) => Some(registry),
-            registry::Found::Refused(why) => {
+        Ok(file) => match registry::look(&file)
+            .inspect(|found| opened = registry::directories(found).unwrap_or_default())
+        {
+            Ok(registry::Found::Absent) => None,
+            Ok(registry::Found::Whole(registry)) => Some(registry),
+            Ok(registry::Found::Refused(why)) => {
                 say(&format!(
-                    "the workspace registry ({}) is not used: {why}; the projects are listed \
-                     without the times it records",
+                    "the workspace registry ({}) is not used: {why}; the list may be incomplete, \
+                     and is without the times it records",
                     file.display()
                 ));
+                None
+            }
+            Err(why) => {
+                is_incomplete = true;
+                say(&format!("{} {why}", registry::INCOMPLETE));
                 None
             }
         },
@@ -317,7 +330,7 @@ pub fn rows_with(prefs: &toml::Table, state_of: &dyn Fn(&Record) -> Option<State
         }
     };
     let runs = runs();
-    let mut projects = discover::discover(prefs);
+    let mut projects = discover::discover(prefs, opened);
     for record in &runs {
         let cwd = PathBuf::from(record.text("cwd").unwrap_or_default());
         if cwd.is_dir() {
@@ -462,7 +475,7 @@ pub fn rows_with(prefs: &toml::Table, state_of: &dyn Fn(&Record) -> Option<State
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
-    rows
+    (rows, is_incomplete)
 }
 
 /// A row as the JSON of `--json` holds it: the Python's members in its order, then

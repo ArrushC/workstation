@@ -81,7 +81,7 @@ In this order. The stage numbers are the first draft's names and are kept.
 | 3.2c Environments: deletion | 1 | none | E8 | none |
 | 3.4 Assessment | 1 | none | A1 | read-only measurements |
 
-*The correction* is a release of its own (the owner, 2026-12-28): after 0.3.0, and before 3.1b is activated. It is about the workspace registry and what shares its way of writing, not about this phase's scripts. Its scope and its criteria are proposed; nothing of it is begun. Its number is provisional, and those after it follow.
+*The correction* is a release of its own (the owner, 2026-12-28): after 0.3.0, and before 3.1b is activated. It is about the workspace registry and what shares its way of writing, not about this phase's scripts. It is on the branch `ws/0.3.1-registry-correction` (a draft pull request of 2026-12-29), not finished, and neither merged nor released. Those after it follow in number.
 
 The decisions are given (section 12, to 12.4). `ws` never reads the git history (12.4, option A). What a stage still needs is the owner's word to begin it.
 
@@ -601,11 +601,11 @@ each with its test first. How it went, what was seen to fail, the reviews and wh
   warnings`, `cargo fmt --all --check`, and the lint. Expected: all pass.
 - [x] **Step 5: commit**, in parts that can be read one after the other; the pull request has the line count.
 - [x] **Step 5a, before the merge:** a look at a host that enforces SELinux, by `docs/superpowers/acceptance/stage3.1a-selinux-host.md`, with its script and with the program built from the commit that is to be merged. It is mandatory (the owner, 2026-12-26; finding 15). The merge publishes 0.3.0, and a release cannot be changed. Access to the host is approved by itself. (2026-12-28: the script was corrected, so that nothing that was not read counts as seen. The target is in section 9 of that text: two disposable machines, el8 and el9. **Done the same day on both, and passed;** a program without the comparison failed there by 5 and 6 alone. AlmaLinux, not RHEL. Whether it is enough is the owner's to say, with the merge.)
-- [ ] **Step 6, after the approved merge:** `ws-release.yml` publishes 0.3.0 and opens the pin's pull request. Verify the release
+- [x] **Step 6, after the approved merge:** `ws-release.yml` publishes 0.3.0 and opens the pin's pull request. Verify the release
   as in phase 2 (checksums, attestation for both archives, and a wrong-digest control), and time the command 100 times in a
   scratch home on each host with the released binary, against section 9.2's objectives. Report; the pin's merge is a
   separate approval. (2026-12-28: merged as `e5c6648b`, 0.3.0 published and verified, and the time on WSL is under its objective. The job of #270 that started 0.2.0 is repaired (#273), and #270 is green.
-  2026-12-29: the time on Windows 11 is under its objective too, mean 24.14 ms. **Open: the time on RHEL, whose host is on hold; and the merge of the pin's pull request, #270, which is not approved.** The evidence has the measurements.)
+  2026-12-29: the time on Windows 11 is under its objective too, mean 24.14 ms. The evidence has the measurements. The pin's pull request, #270, was merged the same day as `7414b570`. **The owner has accepted and closed 3.1a, with two of its measurements put off, and neither of them passed:** the time on RHEL is not measured, and has to be before 3.1b is activated there; an update as a whole on Windows can be measured only after 3.1b. 0.3.0 is on no host yet.)
 
 **Rollback of 3.1a:** nothing calls the command, so leave the pin. (A reverted pin does not stay reverted: the daily run of
 `ws-release.yml` proposes the highest release again.)
@@ -622,6 +622,8 @@ each with its test first. How it went, what was seen to fail, the reviews and wh
 Create `scripts/test-claude-settings-callers.ps1` and list it in `scripts/check-ps.ps1` and `lint.yml`'s `windows-http` job.
 
 This pull request does not change `settings.enforced.json`'s permission list (section 11).
+
+**Before any ordinary update of a host** (the owner, 2026-12-29): an update still runs the jq merge, and that replaces the list of allowed commands whole, so a person's own rules in it are lost. So first a look that only reads, a private backup that is verified, and a way without a silent loss. If the merge would remove a person's rules, stop before the update and report the choices; never accept or reconcile such a loss for the owner.
 
 **Handed on by the review of S1 to S5** (2026-12-27; each has its finding in the evidence):
 

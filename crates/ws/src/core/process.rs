@@ -31,10 +31,11 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    // (mise would take a home whose path is not UTF-8 for another directory, and work with what is there.)
     let mut argv = vec![
         OsString::from("mise"),
         OsString::from("-C"),
-        paths::home()?.into_os_string(),
+        paths::home_string().and_then(|_| paths::home())?.into(),
     ];
     argv.extend(args.into_iter().map(|a| a.as_ref().to_os_string()));
     Ok(argv)

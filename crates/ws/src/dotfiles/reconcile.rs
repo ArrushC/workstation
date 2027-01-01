@@ -28,7 +28,7 @@ use super::backup::{self, BackupSet};
 use super::diffs::{self, Paint};
 use super::hook::snapshot_words;
 use super::model::{self, Class, Item, Load, Model};
-use super::store::{self, Store};
+use super::store::{self, Store, is_sha};
 use crate::core::{fs, paths, process, term};
 use crate::ui;
 
@@ -84,12 +84,15 @@ pub struct Plan<'a> {
     pub writes: Vec<Write>,
     /// A single-file entry: let mise render or copy it (`mise dot apply -- <target>`).
     pub mise_apply: Option<String>,
-    /// What the baseline becomes (`None`: forget it, or for a mise apply, what mise wrote).
+    /// What the baseline becomes (`None`: forget it. What mise writes is recorded at the next look).
     pub baseline: Option<Vec<u8>>,
     /// `false`: the plan cannot run (the reason is in the summary).
     pub ok: bool,
     /// A merge whose conflicts nobody has resolved yet: never executable as it is.
     pub conflicts: u32,
+    /// Where what a person made of the conflicts lies until it is written, and of a template's after that too. (Only
+    /// `settle` removes it: a failure of any other kind does not.)
+    pub(crate) resolved: Option<std::mem::ManuallyDrop<Scratch>>,
 }
 
 impl Plan<'_> {
@@ -220,6 +223,7 @@ pub fn plan<'a>(item: &'a Item, action: &'static str, home: &Path) -> Plan<'a> {
         baseline: None,
         ok: true,
         conflicts: 0,
+        resolved: None,
     };
     match action {
         "record" => {
@@ -487,8 +491,9 @@ type Checked = Vec<(PathBuf, Option<Vec<u8>>)>;
 /// Why a plan is no longer what would happen, when it is not: something it was made from
 /// has changed. Every file the item was read from (content and mode: rewritten, created,
 /// deleted, re-moded); for a template, mise's render, asked again, so a change to the
-/// template or to a variable it uses shows; for a merge, the baseline it merged from.
-fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
+/// template or to a variable it uses shows; for a merge, the baseline it merged from; and where copies
+/// are kept (`placed`). And, last, whether anything may be changed at all (`store::refuses`).
+fn stale(p: &Plan, store: &Store, home: &Path) -> Result<Checked, String> {
     let item = p.item;
     let mut moved = Vec::new();
     // The slow checks first (each is a process or a read of the index), so that the files
@@ -496,7 +501,7 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
     // made while mise renders is then seen by the file check that follows it.
     if item.entry.template()
         && item.intended_known
-        && item.entry.state != "applied"
+        && (item.entry.state != "applied" || item.intended != item.live_data)
         && matches!(p.action, "apply" | "merge")
     {
         let again = model::render(&item.entry, item.live_data.as_deref()).ok();
@@ -507,36 +512,19 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
             ));
         }
     }
-    if let Some(target) = &p.mise_apply {
-        // mise applies whatever its config says this target is now. Ask it again: the same
-        // target must still be one entry, of the same kind, from the same source.
-        match model::status() {
-            Ok(doc) => {
-                let same: Vec<bool> = doc
-                    .get("files")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|file| file.get("target").and_then(Value::as_str) == Some(target))
-                    .map(|file| {
-                        let source = file
-                            .get("origin")
-                            .and_then(|origin| origin.get("source"))
-                            .and_then(Value::as_str)
-                            .filter(|source| !source.is_empty())
-                            .or_else(|| file.get("source").and_then(Value::as_str))
-                            .unwrap_or_default();
-                        model::expand(source, home) == item.entry.source
-                            && file.get("mode").and_then(Value::as_str)
-                                == Some(item.entry.mode.as_str())
-                    })
-                    .collect();
-                if same != [true] {
-                    moved.push(format!("what mise's config says {target} is"));
-                }
+    match placed(store, home) {
+        // mise applies whatever its config says this target is now: the same target must still
+        // be one entry, of the same kind, from the same source.
+        Ok(now) if p.mise_apply.is_some() => {
+            let was = &item.entry;
+            let of_it = now.entries.iter().filter(|it| it.target == was.target);
+            let same = of_it.map(|it| it.source == was.source && it.mode == was.mode);
+            if same.collect::<Vec<_>>() != [true] {
+                moved.push(format!("what mise's config says {} is", was.target));
             }
-            Err(why) => moved.push(format!("mise's status (it can't be read now: {why})")),
         }
+        Ok(_) => {}
+        Err(why) => moved.push(format!("where copies are kept, or what mise says ({why}),")),
     }
     if p.action == "merge" {
         let on_disk = Store::open_default()
@@ -551,7 +539,7 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
     }
     let mut now = Vec::new();
     for (path, seen) in &item.seen {
-        match fs::read_bytes(path) {
+        match fs::at_last(|| fs::read_bytes(path)) {
             Ok(data) => {
                 if fs::fingerprint(path, data.as_deref()) != *seen {
                     moved.push(model::tilde(path, home));
@@ -560,6 +548,9 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
             }
             Err(_) => moved.push(model::tilde(path, home)),
         }
+    }
+    if store::refuses("nothing was changed") {
+        moved.push("the baseline index (as said above)".to_string());
     }
     if moved.is_empty() {
         Ok(now)
@@ -570,8 +561,33 @@ fn stale(p: &Plan, home: &Path) -> Result<Checked, String> {
 
 /// Check nothing the plan was made from has changed, back up, write, record the baseline.
 /// `true` on success. `false` with nothing written when the plan is stale, is not one that
-/// may run, or a backup could not be taken.
+/// may run, or a backup could not be taken. What a person made of conflicts stays then, and of a template's always.
 pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool {
+    let is_done = carry_out(p, store, home, quiet);
+    // (Of a template it is in the live file alone, and an apply that runs beside this can write over that.)
+    settle(p.resolved.take(), is_done && !p.item.entry.template());
+    is_done
+}
+
+/// A person said no to the plan.
+pub fn declined(p: &mut Plan) {
+    settle(p.resolved.take(), false);
+    println!("nothing changed");
+}
+
+/// What a person made of conflicts, if there were any: removed where nobody needs it any more, else kept, and it is
+/// said where.
+fn settle(work: Option<std::mem::ManuallyDrop<Scratch>>, is_over: bool) {
+    let Some(work) = work else { return };
+    if is_over {
+        drop(std::mem::ManuallyDrop::into_inner(work));
+    } else {
+        let dir = work.0.display();
+        red_err(&format!("what you made of the conflicts is kept: {dir}"));
+    }
+}
+
+fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool {
     let item = p.item;
     let tilde = |path: &Path| model::tilde(path, home);
     if !p.ok || p.conflicts > 0 {
@@ -584,6 +600,10 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
             "nothing written: {} is a template; a rendered file is never copied over it.",
             tilde(&item.entry.source)
         ));
+        return false;
+    }
+    let deploys = p.mise_apply.is_some() || p.writes.iter().any(|w| !w.repo_side);
+    if deploys && discloses(&item.seen, "nothing written") {
         return false;
     }
     let link = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
@@ -628,7 +648,12 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
             return false;
         }
     }
-    let now = match stale(p, home) {
+    // (What another `ws reconcile` writes meanwhile may be in no copy of either, and this one could replace it.)
+    let fails = |why| red_err(&format!("nothing written: {why}"));
+    let Ok(_alone) = store.lock_changes().map_err(fails) else {
+        return false;
+    };
+    let now = match stale(p, store, home) {
         Ok(now) => now,
         Err(moved) => {
             red_err(&format!(
@@ -657,7 +682,7 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
     if p.mise_apply.is_some() {
         to_keep.push(&item.live);
     }
-    for path in to_keep {
+    for &path in &to_keep {
         let checked = now.iter().find(|(seen, _)| seen == path);
         let data = match checked {
             Some((_, data)) => data.clone(),
@@ -695,22 +720,42 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
     if let Some(program) = std::env::var_os("WS_DEBUG_RUN_AFTER_BACKUP") {
         let _ = Command::new(program).status();
     }
-    if let Err(moved) = stale(p, home) {
-        red_err(&format!(
-            "nothing written: {moved} changed while the backup was being written, so the plan no longer \
-             shows what would be written. Look at it again and choose afresh."
-        ));
-        report_backup(&set);
-        return false;
-    }
+    // (Read whole, however large it is: so was the copy. What mise writes is looked at below.)
+    let seen = |w: &Write| {
+        let path = tilde(&w.path);
+        let why = |it| format!("{path} cannot be compared with what is in the backup ({it}).");
+        fs::seen_at_last(&w.path, u64::MAX).map_err(why)
+    };
+    let before: Result<Vec<_>, _> = p.writes.iter().map(seen).collect();
+    let still = stale(p, store, home).map_err(|moved| {
+        format!(
+            "{moved} changed while the backup was being written, so the plan no longer shows what would \
+             be written. Look at it again and choose afresh."
+        )
+    });
+    let before = match (still, before) {
+        (Ok(_), Ok(before)) => before,
+        (still, before) => {
+            // (Of one that cannot be read the first says only that it changed.)
+            let why = [still.err(), before.err()].map(Option::unwrap_or_default);
+            red_err(&format!("nothing written: {}", why.join(" ").trim()));
+            report_backup(&set);
+            return false;
+        }
+    };
+    #[cfg(test)]
+    fs::cut_short::reached("to be changed");
+    let kept = store.root().join("kept");
     let mut written: Vec<String> = Vec::new();
-    for w in &p.writes {
+    for (w, before) in p.writes.iter().zip(&before) {
         let done = match &w.data {
-            None => match std::fs::remove_file(&w.path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            },
-            Some(data) => fs::atomic_write(&w.path, data, w.mode),
+            None => fs::remove_seen(&w.path, before),
+            Some(data) => {
+                // (mise deploys every file of a directory that it deploys from, and none from the root. A live
+                // file's own directory it only writes to, unless a person has it record that directory whole.)
+                let by = w.path.parent().filter(|_| !w.repo_side).unwrap_or(&repo);
+                fs::atomic_write_by([by, &kept], &w.path, data, w.mode, before)
+            }
         };
         if let Err(error) = done {
             red_err(&format!(
@@ -729,6 +774,12 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         written.push(tilde(&w.path));
     }
     if let Some(target) = &p.mise_apply {
+        // (The last look that ws has, at the file here and the one in the repo: from here on it is mise that writes.)
+        if let Some((path, _)) = item.seen.iter().find(|it| !fs::is_as_seen(it)) {
+            red_err(&format!("stopped: {}: {}.", tilde(path), fs::SAVED));
+            report_backup(&set);
+            return false;
+        }
         // ws backed the file up above; the pre-dotfiles hook needn't take a second copy.
         let ran = mise(&["dot", "apply", "--force", "--yes", "--", target]).and_then(|mut run| {
             run.env("WS_BACKED_UP", "1");
@@ -759,9 +810,6 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
                 return false;
             }
         }
-        if p.baseline.is_none() {
-            p.baseline = fs::read_bytes(&item.live).ok().flatten();
-        }
     }
     match &p.baseline {
         Some(data) => {
@@ -772,18 +820,28 @@ pub fn execute(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> boo
         }
         None => {}
     }
-    if !store.save() && !store.read_only() {
+    // (The baseline is a copy as well, and mise can have taken a while.)
+    let is_placed = placed(store, home).map_err(|why| term::warn(&why));
+    let is_unsaved = (is_placed.is_err() || !store.save()) && !store.read_only();
+    if is_unsaved {
         term::warn(&format!(
-            "the baseline of {} could not be saved ({}); the files were written. The next look will \
-             show it against the old baseline.",
-            tilde(&item.live),
-            store.problem()
+            "the baseline of {} could not be saved, as said above; the files were written. The next \
+             look will show it against the old baseline.",
+            tilde(&item.live)
         ));
     }
     if !quiet {
+        let (done, style) = if is_unsaved {
+            ("written, but not recorded", "33")
+        } else {
+            ("done", "32")
+        };
         println!(
             "{}",
-            paint(&format!("done: {} {}", p.action, tilde(&item.live)), "32")
+            paint(
+                &format!("{done}: {} {}", p.action, tilde(&item.live)),
+                style
+            )
         );
         if p.writes.iter().any(|w| w.repo_side) {
             println!("  review and commit: git -C {} diff", tilde(&repo));
@@ -820,30 +878,48 @@ pub(crate) use crate::core::fs::Scratch;
 
 /// Open the merge result in the editor until no conflict markers are left, and return the
 /// plan for what the person saved. `None`: aborted, nothing to write.
-pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) -> Option<Plan<'a>> {
+pub fn resolve_conflicts<'a>(
+    p: &Plan<'a>,
+    store: &Store,
+    editor: Option<&str>,
+    home: &Path,
+) -> Option<Plan<'a>> {
+    if store::refuses("nothing was opened") {
+        return None;
+    }
+    let fails = |why| red_err(&format!("nothing was opened: {why}"));
+    placed(store, home).map_err(fails).ok()?;
     let item = p.item;
     let merged = p.writes.iter().find(|w| !w.repo_side)?.data.clone()?;
-    let scratch = Scratch::new("ws-resolve-").ok()?;
+    // (Not where others clean up: a person's work is in it.)
+    let kept = paths::state_dir().ok()?.join("dotfiles").join("kept");
+    let fails = |why| red_err(&format!("nothing was opened: {}: {why}", kept.display()));
+    let scratch = fs::own_dir(&kept).and_then(|()| Scratch::within(&kept, "resolve-"));
+    let scratch = scratch.map_err(fails).ok()?;
     let name = item.live.file_name()?.to_string_lossy().into_owned();
     let path = scratch.0.join(format!("{name}.merged"));
-    fs::atomic_write(&path, &merged, Some(fs::PRIVATE)).ok()?;
+    let begun = fs::atomic_write(&path, &merged, Some(fs::PRIVATE));
+    begun.map_err(fails).ok()?;
+    let scratch = std::mem::ManuallyDrop::new(scratch);
     let data = loop {
-        // An editor that could not start, or that ended in failure, may have left the file
-        // half written: that is not a resolution.
-        if !ui::edit(std::slice::from_ref(&path), editor)?.success() {
-            eprintln!("ws: the editor ended in failure, so the merge is aborted: nothing written");
-            return None;
-        }
-        let data = std::fs::read(&path).ok()?;
-        if !diffs::has_conflict_markers(&data) {
-            break data;
-        }
-        if !ui::confirm(
-            "Conflict markers are still in the file. Edit again? (no aborts the merge)",
-            true,
-        ) {
-            return None;
-        }
+        let ended = ui::edit(std::slice::from_ref(&path), editor);
+        let is_fine = ended.is_some_and(|status| status.success());
+        let question = "Conflict markers are still in the file. Edit again? (no aborts the merge)";
+        // An editor that ended in failure may have left the file half written: that is not a resolution.
+        // (One that cannot be started leaves what was saved in it before.)
+        let why = match std::fs::read(&path) {
+            Ok(data) if is_fine && !diffs::has_conflict_markers(&data) => break data,
+            Ok(_) if is_fine && ui::confirm(question, true) => continue,
+            Ok(_) if is_fine => "it still has conflicts".to_string(),
+            Ok(_) => "the editor ended in failure".to_string(),
+            Err(error) => format!("what was saved cannot be read ({error})"),
+        };
+        eprintln!("ws: {why}, so the merge is aborted: nothing written");
+        // (Also what the editor had not saved, where it has left that in a file of its own.)
+        let has_more = fs::entries(&scratch.0).map_or(true, |all| all.len() > 1);
+        let is_same = fs::read_bytes(&path).ok().flatten().as_ref() == Some(&merged);
+        settle(Some(scratch), is_same && !has_more);
+        return None;
     };
     let mut fresh = Plan {
         action: "merge",
@@ -856,13 +932,17 @@ pub fn resolve_conflicts<'a>(p: &Plan<'a>, editor: Option<&str>, home: &Path) ->
         baseline: None,
         ok: true,
         conflicts: 0,
+        resolved: Some(scratch),
     };
     merge_plan(&mut fresh, data, 0, home);
     Some(fresh)
 }
 
-/// Open what there is to edit for an item. ws writes nothing here.
+/// Open what there is to edit for an item. ws writes nothing here, but the person will.
 pub fn edit_item(item: &Item, editor: Option<&str>, home: &Path) {
+    if store::refuses("nothing was opened") {
+        return;
+    }
     if item.entry.template() {
         let mut files = vec![item.entry.source.clone()];
         let scratch = Scratch::new("ws-template-").ok();
@@ -1173,6 +1253,158 @@ fn die(message: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// Why nothing may be put in the store: it lies in a directory that is an entry of mise's, on either side, or in
+/// the checkout, links followed, or would once it is made; or that cannot be told. It has copies of private files,
+/// which would be deployed, recorded as dotfiles or committed.
+pub(crate) fn exposed(store: &Store, model: &Model) -> Option<String> {
+    // (Some disks take no notice of case, also on Linux those of Windows: so none is taken of it here.)
+    let real = |dir: &Path| match fs::resolved(dir) {
+        Ok(real) => Ok(PathBuf::from(real.to_string_lossy().to_uppercase())),
+        Err(error) => Err(format!("what {} is cannot be told: {error}", dir.display())),
+    };
+    let is_safe = || {
+        // (A person can have made a link of what is in the store, too. `kept` takes none.)
+        let own = ["", "backups", "blobs"].map(|name| real(&store.root().join(name)));
+        let own = own.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let repo = paths::repo().ok();
+        let managed = model.entries.iter().flat_map(|it| [&it.path, &it.source]);
+        let around = managed.chain(&model.others).chain(&repo);
+        // (What has no name has nothing in it: mise names no source for a file that it tracks.)
+        for dir in around.filter(|dir| !dir.as_os_str().is_empty()) {
+            let managed = real(dir)?;
+            if own.iter().any(|own| own.starts_with(&managed)) {
+                return Err(format!("its state directory leads into {}", dir.display()));
+            }
+        }
+        Ok(())
+    };
+    let why = is_safe().err()?;
+    Some(format!(
+        "ws would keep copies of private files in what mise manages or git has, or may: {why}. Have its state \
+         directory elsewhere (WS_STATE_DIR), and look at what is in this one by now"
+    ))
+}
+
+/// Whether mise would deploy a copy of a private file, going by what was `seen` (of each item the live file, then the
+/// source), which is said with what does not happen then (`so`). A `ws` before 0.3.1 kept its state wherever it was told
+/// to, also in the source of an entry. The copies are known by their names, as the state directory may be another one by
+/// now: a file in a directory with the name of a backup set, or a stored content, whose name is the digest of what it holds
+/// (or `.<digest>.ws-tmp-…`, where its writing was ended).
+pub(crate) fn discloses(seen: &[(PathBuf, fs::Fingerprint)], so: &str) -> bool {
+    let repo = paths::repo().unwrap_or_default();
+    let is_copy = |(path, was): &&(PathBuf, fs::Fingerprint)| {
+        // (None: it is not in the repo.)
+        let Some((digest, _)) = was else { return false };
+        // (What the checkout itself lies in says nothing.)
+        let path = path.strip_prefix(&repo).unwrap_or(path);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let (begun, _) = name.split_once(".ws-tmp-").unwrap_or_default();
+        let mut dirs = path.ancestors().skip(1).filter_map(Path::file_name);
+        // (A stored content that cannot be read now is known by its name alone, and so it is in the directory where a
+        // store has them: git can have changed its line ends.)
+        let is_kept = path.with_file_name("").ends_with("dotfiles/blobs") || digest.is_empty();
+        let is_stored = name == digest.as_str() || is_kept && is_sha(&name);
+        is_stored || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
+    };
+    let Some((copy, _)) = seen.iter().skip(1).step_by(2).find(is_copy) else {
+        return false;
+    };
+    let copy = copy.display();
+    term::fail(&format!(
+        "{so}: mise may deploy what looks like private files that an older ws kept a copy of: {copy}. Nothing was \
+         moved or deleted. Move the directories with such copies (`backups`, `blobs`, `kept`, or all of that state \
+         directory) to a private place that is neither managed nor in the checkout, have WS_STATE_DIR name another one \
+         if ws still uses it, see what git has of them and what was deployed, and run this again. (No variable changes that.)"
+    ));
+    true
+}
+
+/// Whether mise would deploy a copy of a private file, where the check could not run or is not made. Where nobody can
+/// tell, it may. Either is said, with what does not happen then (`so`).
+pub(crate) fn may_disclose(asked: &[String], so: &str) -> bool {
+    let seen = sources(asked).inspect_err(|why| {
+        term::fail(&format!(
+            "{so}: whether mise would deploy copies of private files cannot be told: {why}. Repair that and run this again: \
+             `mise dot status --json` has to name each source, and ws to look through it. (WS_NO_BACKUP=1 does not change that.)"
+        ));
+    });
+    seen.map_or(true, |seen| discloses(&seen, so))
+}
+
+/// What `discloses` goes by then: all that lies in the sources of the entries that are `asked` for (none: of every one),
+/// whatever ws makes of the rest. Where one of the words is the target of none (another spelling, a file that is not
+/// managed yet, the value of an option), it may be any of those that mise names, and every file in the checkout.
+///
+/// All of it, or why not: what mise does not say, what is not there and what cannot be listed to its end is never taken
+/// for nothing. A file that cannot be read is known by its name (mise cannot read it either). An entry that makes links
+/// deploys no copies, here as in the check itself, and mise names no source for what it only tracks or removes.
+fn sources(asked: &[String]) -> Result<Vec<(PathBuf, fs::Fingerprint)>, String> {
+    let home = paths::home().unwrap_or_default();
+    let repo = paths::repo().unwrap_or_default();
+    // (What is relative mise takes from where it is started for: the home.)
+    let full = |text: &str| home.join(model::expand(text, &home));
+    let named = |file: &Value, at: &str| file[at].as_str().filter(|it| !it.is_empty()).map(full);
+    let asked: Vec<_> = asked.iter().map(|arg| Some(full(arg))).collect();
+    let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+    let doc = model::status()?;
+    let files = doc["files"].as_array().ok_or("mise lists no files")?;
+    let others = ["symlink", "symlink-each", "track", "absent"];
+    let copied = |it: &&Value| !others.contains(&it["mode"].as_str().unwrap_or_default());
+    let (mut files, rest): (Vec<_>, Vec<_>) = files.iter().filter(copied).partition(is_asked);
+    let is_any = files.len() < asked.len();
+    files.extend(rest.into_iter().filter(|_| is_any));
+    // (The one that the check itself goes by.)
+    let first = |it: &Value| named(&it["origin"], "source").or_else(|| named(it, "source"));
+    let source = |it| first(it).ok_or_else(|| format!("mise names no source for {}", it["target"]));
+    let mut left: Vec<_> = files.into_iter().map(source).collect::<Result<_, _>>()?;
+    left.extend(is_any.then(|| repo.clone()));
+    let mut seen = Vec::new();
+    while let Some(path) = left.pop() {
+        let says = |error| format!("{}: {error}", path.display());
+        let is = path.metadata().map_err(says)?;
+        if is.is_dir() {
+            // (No link in there but to a file: mise copies no other. Nor what git's LFS has of the checkout or a
+            // submodule: those files have the digest of what they hold for a name, too. And a file of another kind is
+            // passed over below.)
+            let all = fs::entries(&path).map_err(says)?;
+            let (all, git) = (all.iter().map(|it| it.path()), repo.join(".git"));
+            let is_lfs = |it: &PathBuf| it.starts_with(&git) && it.ends_with("lfs");
+            left.extend(all.filter(|it| !(is_lfs(it) || it.is_symlink() && !it.is_file())));
+        } else if is.is_file() {
+            let is = fs::fingerprint(&path, fs::read_bytes(&path).unwrap_or_default().as_deref());
+            seen.extend([(PathBuf::new(), None), (path, is)]);
+        }
+    }
+    Ok(seen)
+}
+
+/// What mise manages now, where copies may be kept in the store; or why that is not so, or cannot be told. It is asked
+/// right before they are written: since the last look a person may have taken their time over a question.
+pub(crate) fn placed(store: &Store, home: &Path) -> Result<Model, String> {
+    let model = model::load(store, Load { status: None, home });
+    let error = model.errors.first().cloned();
+    let why = error.or_else(|| exposed(store, &model));
+    why.map_or(Ok(model), Err)
+}
+
+/// What there is to reconcile, and what agrees by now recorded. Where the store is `exposed` nothing is
+/// recorded, and that is an error where something is `to_change`.
+pub(crate) fn looked_at(store: &mut Store, home: &Path, to_change: bool) -> Model {
+    let mut model = model::look(store, home);
+    if !model.errors.is_empty() {
+        return model;
+    }
+    model.render_templates();
+    match exposed(store, &model) {
+        Some(why) if to_change => model.errors.push(format!("nothing was changed: {why}")),
+        Some(why) => term::warn(&format!("nothing is recorded: {why}")),
+        None => {
+            model::record_agreed(&model, store, "observe");
+        }
+    }
+    model
+}
+
 pub fn main(args: &[OsString]) -> ExitCode {
     let args = match parse(args) {
         Ok(args) => args,
@@ -1185,6 +1417,21 @@ pub fn main(args: &[OsString]) -> ExitCode {
     if args.help {
         print!("{USAGE}{HELP}");
         return ExitCode::SUCCESS;
+    }
+    let direct: Vec<(&'static str, &Vec<String>)> = [
+        ("record", &args.record),
+        ("apply", &args.apply),
+        ("merge", &args.merge),
+    ]
+    .into_iter()
+    .filter_map(|(action, specs)| specs.as_ref().map(|specs| (action, specs)))
+    .collect();
+    let interactive = term::interactive();
+    let has_fzf = process::which("fzf").is_some();
+    let editor = std::env::var("WS_EDITOR").ok();
+    let only_lists = direct.is_empty() && (args.list || args.json || !interactive || !has_fzf);
+    if !(only_lists || args.backups) && store::refuses("nothing was changed") {
+        return ExitCode::FAILURE;
     }
     let (mut store, home) = match (Store::open_default(), paths::home()) {
         (Ok(store), Ok(home)) => (store, home),
@@ -1218,32 +1465,13 @@ pub fn main(args: &[OsString]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    let direct: Vec<(&'static str, &Vec<String>)> = [
-        ("record", &args.record),
-        ("apply", &args.apply),
-        ("merge", &args.merge),
-    ]
-    .into_iter()
-    .filter_map(|(action, specs)| specs.as_ref().map(|specs| (action, specs)))
-    .collect();
-    let interactive = term::interactive();
-    let has_fzf = process::which("fzf").is_some();
-    let editor = std::env::var("WS_EDITOR").ok();
-    if !(args.list || args.json || !direct.is_empty() || !interactive || !has_fzf) {
+    if direct.is_empty() && !only_lists {
         return super::session::run(store, editor, &home);
     }
-    let mut model = model::load(
-        &store,
-        Load {
-            status: None,
-            home: &home,
-        },
-    );
+    let model = looked_at(&mut store, &home, !only_lists);
     if !model.errors.is_empty() {
         return die(&model.errors.join("; "));
     }
-    model.render_templates();
-    model::record_agreed(&model, &mut store, "observe");
     if direct.is_empty() {
         if !(args.list || args.json) {
             if !interactive {
@@ -1281,7 +1509,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
                         failed = true;
                         continue;
                     }
-                    match resolve_conflicts(&p, editor.as_deref(), &home) {
+                    match resolve_conflicts(&p, &store, editor.as_deref(), &home) {
                         Some(resolved) => p = resolved,
                         None => {
                             failed = true;
@@ -1299,7 +1527,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
                 if args.yes || ui::confirm(&question, false) {
                     failed |= !execute(&mut p, &mut store, &home, false);
                 } else {
-                    println!("nothing changed");
+                    declined(&mut p);
                 }
             }
         }
@@ -1312,7 +1540,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn parsed(args: &[&str]) -> Result<Args, String> {
@@ -1379,6 +1607,297 @@ mod tests {
         assert_eq!(std::fs::read(&tera).unwrap(), b"{{ a }}\n");
         assert!(!dir.join("repo/other").exists() && !dir.join("home/.y").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A person saves the file after its backup was made and everything was looked at once more, right before
+    /// it is removed or replaced: the only copy of what they saved is not removed or replaced. So also where
+    /// what is there cannot be read or compared. (In a process of its own: the state directory and the
+    /// checkout are named in its environment.)
+    #[test]
+    fn what_is_saved_right_before_the_change_is_neither_removed_nor_replaced() {
+        let name = "what_is_saved_right_before_the_change_is_neither_removed_nor_replaced";
+        let Some(dir) = in_a_world_of_its_own(name) else {
+            return;
+        };
+        let mut wrong = Vec::new();
+        for new in [None, Some(&b"after\n"[..])] {
+            for what in [
+                "as it was",
+                "saved",
+                "another file",
+                "closed",
+                "a link",
+                "larger",
+                "gone",
+            ] {
+                let ended = changed_right_before(&dir, what, new);
+                println!(
+                    "{what}, to be {}: {ended:?}",
+                    if new.is_some() { "replaced" } else { "removed" }
+                );
+                let (is_done, there, is_link) = ended;
+                let is_right = match what {
+                    "as it was" => is_done && there.as_deref() == new,
+                    // (One that is to be removed and has gone is no failure; of one that is to be replaced
+                    // nobody knows why it went.)
+                    "gone" => is_done == new.is_none() && there.is_none(),
+                    "larger" => !is_done && there.is_some_and(|there| there.len() == 5000),
+                    _ => {
+                        !is_done
+                            && there.as_deref() == Some(b"saved\n")
+                            && is_link == (what == "a link")
+                    }
+                };
+                if !is_right {
+                    wrong.push(format!("{what} {new:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Two reconciles at once, in each of which a person has resolved the same file by hand. The second one is
+    /// all done between the last look of the first and its rename, where nothing can look any more: then what
+    /// was made in one of them is lost, in no backup, and both say that it is done. So one waits for the other.
+    #[test]
+    fn of_two_at_once_neither_loses_what_the_other_wrote() {
+        let Some(dir) = in_a_world_of_its_own("of_two_at_once_neither_loses_what_the_other_wrote")
+        else {
+            return;
+        };
+        let live = dir.join("home").join("both");
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(&live, "before\n").unwrap();
+        let ended = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (says, world) = (ended.clone(), dir.clone());
+        fs::cut_short::at("to be changed", move || {
+            // (From here on the next rename is the one of the file itself.)
+            fs::cut_short::at("to be renamed", move || {
+                says.set(Some(written_by_hand(&world, "the second\n")));
+            });
+        });
+        let first = written_by_hand(&dir, "the first\n");
+        let there = std::fs::read_to_string(&live).unwrap();
+        println!(
+            "the first: {first}, the second: {:?}, there: {there:?}",
+            ended.get()
+        );
+        let second = ended.get().expect("nothing came in between");
+        assert!(
+            first && !second && there == "the first\n",
+            "one of the two is lost"
+        );
+        // And one after the other: the next one sees that the file has changed.
+        assert!(written_by_hand(&dir, "the third\n"));
+    }
+
+    /// What a person made of a conflict stays also where `ws` ends in a way that nobody foresaw, before it was
+    /// written.
+    #[test]
+    fn what_was_made_by_hand_outlives_a_panic() {
+        let Some(dir) = in_a_world_of_its_own("what_was_made_by_hand_outlives_a_panic") else {
+            return;
+        };
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(dir.join("home").join("both"), "before\n").unwrap();
+        for is_cut in [true, false] {
+            let work = Scratch::within(&dir, "resolve-").unwrap();
+            let file = work.0.join("both.merged");
+            std::fs::write(&file, "by hand\n").unwrap();
+            if is_cut {
+                fs::cut_short::at("to be changed", || panic!("as a terminal that is gone"));
+            }
+            let run = || written_with(&dir, "by hand\n", Some(work));
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+            // (Of a template it stays when it was written, too.)
+            assert_eq!(
+                (ended.ok(), file.exists()),
+                ((!is_cut).then_some(true), true)
+            );
+        }
+    }
+
+    fn written_by_hand(dir: &Path, text: &str) -> bool {
+        written_with(dir, text, None)
+    }
+
+    /// Whether `execute` says that it wrote `text`, which nobody else has, into the live file `both` of a
+    /// template (there it goes into no other file). `resolved`: where a person made it.
+    fn written_with(dir: &Path, text: &str, resolved: Option<Scratch>) -> bool {
+        let (home, repo) = (dir.join("home"), dir.join("repo"));
+        let (live, source) = (home.join("both"), repo.join("both.tera"));
+        let data = std::fs::read(&live).unwrap();
+        let item = Item {
+            entry: std::rc::Rc::new(model::Entry {
+                target: "~/both".into(),
+                path: live.clone(),
+                source: source.clone(),
+                mode: "template".into(),
+                state: "differs".into(),
+                config: None,
+                exclude: vec![],
+            }),
+            live: live.clone(),
+            source,
+            key: "both".into(),
+            seen: vec![(live.clone(), fs::fingerprint(&live, Some(&data)))],
+            live_data: Some(data),
+            intended: None,
+            intended_known: false,
+            base: None,
+            has_base: false,
+            exec_diff: false,
+            note: String::new(),
+        };
+        let root = dir.join("state").join("dotfiles");
+        let wait = std::time::Duration::from_millis(200);
+        let mut store = Store::open_waiting(&root, &home.to_string_lossy(), wait);
+        let mut p = plan(&item, "skip", &home);
+        p.action = "merge";
+        p.resolved = resolved.map(std::mem::ManuallyDrop::new);
+        p.writes.push(Write {
+            path: live,
+            data: Some(text.as_bytes().to_vec()),
+            repo_side: false,
+            mode: None,
+        });
+        execute(&mut p, &mut store, &home, true)
+    }
+
+    /// The directory of the test `name` where it runs in a process of its own; otherwise it is run in one, and
+    /// that is all. mise says there that it manages nothing.
+    fn in_a_world_of_its_own(name: &str) -> Option<PathBuf> {
+        in_a_process_of_its_own("reconcile", name)
+    }
+
+    /// The same for a test of another of these modules.
+    pub(in crate::dotfiles) fn in_a_process_of_its_own(
+        module: &str,
+        name: &str,
+    ) -> Option<PathBuf> {
+        if let Some(dir) = std::env::var_os("WS_TEST_WORLD").map(PathBuf::from) {
+            model::SAID.set(Some(serde_json::json!({"files": []})));
+            return Some(dir);
+        }
+        let dir = std::env::temp_dir().join(format!("ws-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let ended = Command::new(std::env::current_exe().unwrap())
+            .arg(format!("dotfiles::{module}::tests::{name}"))
+            .args(["--exact", "--nocapture", "--test-threads=1"])
+            .env("WS_TEST_WORLD", &dir)
+            .env("WS_STATE_DIR", dir.join("state"))
+            .env("WS_REPO", dir.join("repo"))
+            .env("HOME", dir.join("home"))
+            .env("USERPROFILE", dir.join("home"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&ended.stdout));
+        eprintln!("{}", String::from_utf8_lossy(&ended.stderr));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let is_one = String::from_utf8_lossy(&ended.stdout).contains("1 passed");
+        assert!(ended.status.success() && is_one, "{}", ended.status);
+        None
+    }
+
+    /// Whether `execute` says that it did it, what is in the live file then, and whether that is a link.
+    fn changed_right_before(
+        dir: &Path,
+        what: &'static str,
+        new: Option<&[u8]>,
+    ) -> (bool, Option<Vec<u8>>, bool) {
+        let home = dir.join("home");
+        let live = home.join(format!(
+            "{}-{}",
+            what.replace([' ', ','], "-"),
+            new.is_some()
+        ));
+        std::fs::create_dir_all(dir.join("repo")).unwrap();
+        std::fs::write(&live, "before\n").unwrap();
+        let held = std::rc::Rc::new(std::cell::RefCell::new(None::<std::fs::File>));
+        let item = Item {
+            entry: std::rc::Rc::new(model::Entry {
+                target: "~".into(),
+                path: home.clone(),
+                source: dir.join("repo"),
+                mode: "copy".into(),
+                state: "differs".into(),
+                config: None,
+                exclude: vec![],
+            }),
+            live: live.clone(),
+            source: dir.join("repo").join("x"),
+            key: "x".into(),
+            live_data: Some(b"before\n".to_vec()),
+            intended: new.map(<[u8]>::to_vec),
+            intended_known: true,
+            base: None,
+            has_base: false,
+            exec_diff: false,
+            note: String::new(),
+            seen: vec![(live.clone(), fs::fingerprint(&live, Some(b"before\n")))],
+        };
+        let mut store = Store::open(&dir.join("state").join("dotfiles"), &home.to_string_lossy());
+        let mut p = plan(&item, "skip", &home);
+        p.action = "apply";
+        p.writes.push(Write {
+            path: live.clone(),
+            data: new.map(<[u8]>::to_vec),
+            repo_side: false,
+            mode: None,
+        });
+        let (at, holds) = (live.clone(), held.clone());
+        fs::cut_short::at("to be changed", move || {
+            let other = at.with_file_name("theirs");
+            match what {
+                "saved" => std::fs::write(&at, "saved\n").unwrap(),
+                "another file" => {
+                    std::fs::write(&other, "saved\n").unwrap();
+                    std::fs::rename(&other, &at).unwrap();
+                }
+                "closed" => {
+                    std::fs::write(&at, "saved\n").unwrap();
+                    *holds.borrow_mut() = closed_to_readers(&at);
+                }
+                "a link" => {
+                    std::fs::remove_file(&at).unwrap();
+                    std::fs::write(&other, "saved\n").unwrap();
+                    #[cfg(unix)]
+                    std::os::unix::fs::symlink(&other, &at).unwrap();
+                    #[cfg(windows)]
+                    std::os::windows::fs::symlink_file(&other, &at).unwrap();
+                }
+                "larger" => std::fs::write(&at, [b's'; 5000]).unwrap(),
+                "gone" => std::fs::remove_file(&at).unwrap(),
+                _ => {}
+            }
+        });
+        let is_done = execute(&mut p, &mut store, &home, true);
+        held.borrow_mut().take();
+        #[cfg(unix)]
+        if what == "closed" && live.exists() {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&live, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        (is_done, std::fs::read(&live).ok(), live.is_symlink())
+    }
+
+    /// Have nobody read the file from now on (Windows: while what is given back is kept; it may be
+    /// removed and renamed all the same).
+    fn closed_to_readers(path: &Path) -> Option<std::fs::File> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            None
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            Some(options.read(true).share_mode(0x2 | 0x4).open(path).unwrap())
+        }
     }
 
     #[test]

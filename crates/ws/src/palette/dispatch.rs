@@ -29,7 +29,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use super::catalog::{Action, KINDS, Origin, Places, current_shell, python_path, say};
-use crate::core::{process, term};
+use crate::core::{paths, process, term};
+use crate::dotfiles::store;
 use crate::ui::{self, Fzf, Row};
 
 /// The shells whose `ws` function can put a line on the prompt.
@@ -822,6 +823,8 @@ fn agreed(shown: &str) -> Result<bool, ExitCode> {
 pub fn run(action: &Action, all: &[Action]) -> ExitCode {
     let places = Places::here();
     match validate(action, all, &places) {
+        // (Text of a home whose path is not UTF-8 names another directory: for an editor, for `cd` and for mise.)
+        Ok(_) if paths::home_string().is_err() && store::refuses("not run") => ExitCode::FAILURE,
         Ok(plan) => carry_out(&plan),
         Err(refusal) => {
             term::fail(&format!("{}: not run: {refusal}", shown_id(&action.id)));
@@ -836,6 +839,12 @@ fn shown_id(id: &str) -> String {
     } else {
         id.chars().filter(|c| !c.is_control()).collect()
     }
+}
+
+/// Whether this is mise asked to change a managed dotfile or its source.
+fn changes_dotfiles(argv: &[String]) -> bool {
+    let is_it = |two: &[String]| two[0] == "dot" && ["add", "edit", "apply"].contains(&&*two[1]);
+    argv.windows(2).any(is_it)
 }
 
 fn carry_out(plan: &Plan) -> ExitCode {
@@ -906,6 +915,10 @@ fn carry_out(plan: &Plan) -> ExitCode {
             } else {
                 say(&term::paint(&format!("$ {shown}"), "2", color));
             }
+            // Right before it is started: a person may have taken their time over the question.
+            if changes_dotfiles(&argv) && store::refuses("nothing was changed") {
+                return ExitCode::FAILURE;
+            }
             let mut command = Command::new(&argv[0]);
             command.args(&argv[1..]);
             if let Some(dir) = cwd {
@@ -931,6 +944,30 @@ fn not_handed_back(error: &std::io::Error) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_changes_a_dotfile_is_known_by_its_words() {
+        let is_one = |words: &str| {
+            let argv: Vec<String> = words.split(' ').map(str::to_string).collect();
+            changes_dotfiles(&argv)
+        };
+        for words in [
+            "mise -C /h dot apply",
+            "mise dot edit ~/.rc",
+            "mise -C /h dot add --changed",
+        ] {
+            assert!(is_one(words), "{words}");
+        }
+        for words in [
+            "mise -C /h dot status",
+            "mise dot diff",
+            "mise run lint",
+            "dot",
+            "git add dot",
+        ] {
+            assert!(!is_one(words), "{words}");
+        }
+    }
 
     fn places() -> Places {
         let here = std::env::temp_dir().to_string_lossy().into_owned();
