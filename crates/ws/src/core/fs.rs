@@ -1722,7 +1722,60 @@ mod tests {
             assert_eq!(std::fs::read(&others[0]).unwrap(), b"ours", "{how}");
             let kept = format!("kept: {}", others[0].display());
             assert!(said.contains(&kept), "{how}: {said}");
-            assert!(!is_gone(&first.borrow()), "{how}: it is not ours to remove");
+            assert!(!is_gone(&first.borrow()), "{how}: it was removed");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// A copy that nobody can read by the end can be a whole one all the same. Whether another one is made or there is no
+    /// room for it: the first one stays, and it is named. Run in a process of its own: what it says is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_cannot_be_read_is_named_all_the_same() {
+        const NAME: &str = "core::fs::tests::a_copy_that_cannot_be_read_is_named_all_the_same";
+        if let Some(to) = std::env::var_os("WS_TEST_UNREADABLE").map(PathBuf::from) {
+            let has_room = std::env::var_os("WS_TEST_ROOM").is_some();
+            hide(&to, 0, |_, _| ());
+            let at = to.clone();
+            cut_short::at("waited for", move || {
+                close_to_readers(&left_beside(&at).unwrap().remove(0), &Held::default());
+                if !has_room {
+                    cut_short::fill_up(at.parent());
+                }
+            });
+            let error = atomic_write(&to, b"ours", None).unwrap_err();
+            return eprintln!("{error}");
+        }
+        for has_room in [true, false] {
+            let dir = scratch(&format!("unreadable-{has_room}"));
+            if reads_anything(&dir) {
+                continue;
+            }
+            let to = dir.join("index");
+            std::fs::write(&to, b"before").unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args([NAME, "--exact", "--nocapture", "--test-threads=1"]);
+            child.env("WS_TEST_UNREADABLE", &to);
+            if has_room {
+                child.env("WS_TEST_ROOM", "1");
+            }
+            let ended = child.stdin(std::process::Stdio::null()).output().unwrap();
+            let said = String::from_utf8_lossy(&ended.stderr);
+            assert!(ended.status.success(), "{has_room}: {said}");
+            let (closed, others): (Vec<_>, Vec<_>) = left_beside(&to)
+                .unwrap()
+                .into_iter()
+                .partition(|path| std::fs::read(path).is_err());
+            assert_eq!(closed.len(), 1, "{has_room}: {said}");
+            let others = others.iter();
+            let whole: Vec<_> = others
+                .filter(|path| std::fs::read(path).unwrap() == b"ours")
+                .collect();
+            assert_eq!(whole.len(), usize::from(has_room), "{said}");
+            for path in closed.iter().chain(whole) {
+                let path = path.display().to_string();
+                assert!(said.contains(&path), "{has_room}: {path} in {said}");
+            }
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }

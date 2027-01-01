@@ -4963,9 +4963,49 @@ fn with_an_entry(place: &Place, target: &str, source: &Path, mode: &str) {
     world.write("fake/status.json", &said.to_string());
 }
 
+/// An entry that makes links deploys no copies: what lies where it leads is as little a reason to stop as it is for an
+/// apply. The same directory is looked at where an entry copies it.
+#[test]
+fn what_a_link_leads_to_is_no_source() {
+    for mode in ["symlink", "symlink-each"] {
+        let place = agreed_with_a_directory(&format!("leads-to-{mode}"));
+        let content = "another program names its files so, too\n";
+        let at = format!("other/{}", sha(content.as_bytes()));
+        place.world.write(&at, content);
+        let other = place.world.root.join("other");
+        with_an_entry(&place, "~/other", &other, mode);
+        for args in [&["edit", "--apply", "--yes", "~/new"][..], &["apply"]] {
+            let ended = place.ws(args, &[]);
+            assert!(ended.ok(), "{mode} {args:?}: {ended:?}");
+        }
+        let begun = place.changes_by_mise().len();
+        with_an_entry(&place, "~/copied", &other, "copy");
+        let ended = place.ws(&["edit", "--apply", "--yes", "~/new"], &[]);
+        assert_eq!(ended.code, Some(1), "{mode}: {ended:?}");
+        assert_eq!(place.changes_by_mise().len(), begun, "{mode}");
+    }
+}
+
+/// Where mise does not say what it has, a source outside the checkout is not known. An edit that applies says so, as an
+/// apply does that goes on without the check. Where mise does say it, or nothing is applied, nothing is said.
+#[test]
+fn an_edit_that_applies_says_where_mise_gives_no_answer() {
+    const SAID: &str = "mise may deploy private files unseen";
+    let place = agreed_with_a_directory("edit-without-an-answer");
+    let edit = |args: &[&str], is_said: bool| {
+        let ended = place.ws(&[&["edit"], args].concat(), &[]);
+        assert!(ended.ok(), "{args:?}: {ended:?}");
+        assert_eq!(ended.err.contains(SAID), is_said, "{args:?}: {ended:?}");
+    };
+    edit(&["--apply", "~/d"], false);
+    place.world.write("fake/status.json", "{");
+    edit(&["--apply", "~/d"], true);
+    edit(&["~/d"], false);
+}
+
 /// What git's LFS has of the checkout is no copy of a private file, though each content there has its digest for a name.
-/// Where all of the checkout is looked at, that is passed over, and a copy is found all the same. So it is beside a file
-/// that mise tracks, for which it names no source, and beside a link to the checkout.
+/// Where all of the checkout is looked at, that is passed over, and a copy is found all the same. So it is with what it
+/// has of a submodule, beside a file that mise tracks, for which it names no source, and beside a link to the checkout.
 #[test]
 fn what_git_has_of_its_own_stops_nothing() {
     let place = agreed_with_a_directory("large-files");
@@ -4978,6 +5018,9 @@ fn what_git_has_of_its_own_stops_nothing() {
         assert!(ended.ok(), "{case}: {ended:?}");
     };
     goes_on("alone");
+    let of_a_submodule = at.replace("/.git/", "/.git/modules/dotfiles/nvim/");
+    world.write(&of_a_submodule, "a large file\n");
+    goes_on("those of a submodule");
     with_an_entry(&place, "~/.tracked", Path::new(""), "track");
     goes_on("a file that is tracked");
     with_an_entry(&place, "~/link", &world.checkout(), "symlink");
