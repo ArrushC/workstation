@@ -1746,8 +1746,8 @@ mod tests {
     }
 
     /// A copy that nobody can read by the end can be a whole one all the same. Whether another one is made or there is no
-    /// room for it: the first one stays, and it is named. Of one that somebody has removed nothing is said. Run in a
-    /// process of its own: what it says is read.
+    /// room for it: the first one stays, and it is named. Of one that somebody has removed nothing is said, and one that is
+    /// whole is named once, by the error. Run in a process of its own: what it says is read.
     #[cfg(unix)]
     #[test]
     fn a_copy_that_cannot_be_read_is_named_all_the_same() {
@@ -1758,10 +1758,10 @@ mod tests {
             let at = to.clone();
             cut_short::at("waited for", move || {
                 let copy = left_beside(&at).unwrap().remove(0);
-                if case == "removed" {
-                    std::fs::remove_file(copy).unwrap();
-                } else {
-                    close_to_readers(&copy, &Held::default());
+                match case.as_str() {
+                    "whole" => {}
+                    "removed" => std::fs::remove_file(copy).unwrap(),
+                    _ => close_to_readers(&copy, &Held::default()),
                 }
                 if case == "no room" {
                     cut_short::fill_up(at.parent());
@@ -1770,7 +1770,12 @@ mod tests {
             let error = atomic_write(&to, b"ours", None).unwrap_err();
             return eprintln!("{error}");
         }
-        for (case, how_many, whole_ones) in [("room", 1, 1), ("no room", 1, 0), ("removed", 0, 1)] {
+        for (case, how_many, whole_ones) in [
+            ("room", 1, 1),
+            ("no room", 1, 0),
+            ("removed", 0, 1),
+            ("whole", 0, 1),
+        ] {
             let dir = scratch(&format!("unreadable-{}", case.replace(' ', "-")));
             if reads_anything(&dir) {
                 continue;
