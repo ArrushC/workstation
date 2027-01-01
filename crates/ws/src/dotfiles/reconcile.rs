@@ -602,6 +602,10 @@ fn carry_out(p: &mut Plan, store: &mut Store, home: &Path, quiet: bool) -> bool 
         ));
         return false;
     }
+    let deploys = p.mise_apply.is_some() || p.writes.iter().any(|w| !w.repo_side);
+    if deploys && discloses(&item.seen, "nothing written") {
+        return false;
+    }
     let link = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
     // What mise is asked to apply gets the protection ws's own writes get: mise, forced,
     // replaces a link with a file just as a rename would.
@@ -1305,19 +1309,54 @@ pub(crate) fn discloses(seen: &[(PathBuf, fs::Fingerprint)], so: &str) -> bool {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let (begun, _) = name.split_once(".ws-tmp-").unwrap_or_default();
         let mut dirs = path.ancestors().skip(1).filter_map(Path::file_name);
-        name == digest.as_str() || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
+        // (A stored content that cannot be read now is known by its name alone.)
+        let is_stored = name == digest.as_str() || digest.is_empty() && is_sha(&name);
+        is_stored || begun.get(1..).is_some_and(is_sha) || dirs.any(backup::is_set)
     };
     let Some((copy, _)) = seen.iter().skip(1).step_by(2).find(is_copy) else {
         return false;
     };
     let copy = copy.display();
     term::fail(&format!(
-        "{so}: mise would deploy what looks like private files that an older ws kept a copy of: {copy}. Nothing was \
+        "{so}: mise may deploy what looks like private files that an older ws kept a copy of: {copy}. Nothing was \
          moved or deleted. Move the directories with such copies (`backups`, `blobs`, or all of that state directory) to \
          a private place that is neither managed nor in the checkout, have WS_STATE_DIR name another one if ws still \
          uses it, see what git has of them and what was deployed, and run this again. (No variable changes that.)"
     ));
     true
+}
+
+/// What `discloses` goes by where the check could not run or is not made: all that lies in the sources of the entries
+/// that are `asked` for (none: of every one), whatever ws makes of the rest. Where mise does not say what those are, or
+/// one of the words names none (an option, a file that is not managed yet), every file in the checkout may be one too.
+/// One elsewhere, that mise does not name, is not found.
+pub(crate) fn sources(asked: &[OsString]) -> Vec<(PathBuf, fs::Fingerprint)> {
+    let home = paths::home().unwrap_or_default();
+    let repo = paths::repo().unwrap_or_default();
+    // (What is relative mise takes from where it is started for: the home.)
+    let full = |text: &str| home.join(model::expand(text, &home));
+    let named = |file: &Value, at: &str| file[at].as_str().filter(|it| !it.is_empty()).map(full);
+    let asked = asked.iter().map(|arg| Some(full(&arg.to_string_lossy())));
+    let asked: Vec<_> = asked.collect();
+    let is_asked = |file: &&Value| asked.is_empty() || asked.contains(&named(file, "target"));
+    let doc = model::status().unwrap_or_default();
+    let files = doc["files"].as_array().into_iter().flatten();
+    let source = |file| named(file, "source").unwrap_or_else(|| repo.clone());
+    let mut left: Vec<_> = files.filter(is_asked).map(source).collect();
+    left.extend((left.len() < asked.len().max(1)).then(|| repo.clone()));
+    let mut seen = Vec::new();
+    while let Some(path) = left.pop() {
+        if let Ok(inside) = std::fs::read_dir(&path) {
+            // (Only what mise copies: no directory that is linked in there, and no file of another kind.)
+            let inside = inside.flatten().map(|it| it.path());
+            left.extend(inside.filter(|it| it.is_file() || it.is_dir() && !it.is_symlink()));
+        } else {
+            let data = fs::read_bytes(&path).unwrap_or_default();
+            let is = fs::fingerprint(&path, data.as_deref());
+            seen.extend([(PathBuf::new(), None), (path, is)]);
+        }
+    }
+    seen
 }
 
 /// What mise manages now, where copies may be kept in the store; or why that is not so, or cannot be told. It is asked

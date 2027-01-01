@@ -252,6 +252,9 @@ pub fn remove_seen(path: &Path, before: &Seen) -> io::Result<()> {
 /// Why a file stays that was to be replaced or removed.
 pub const SAVED: &str = "it was changed meanwhile, or whether it was cannot be told";
 
+/// What is said of a copy that stays although its file was replaced.
+const KEPT: &str = "what was written is not found at its place, so this copy of it is kept";
+
 /// Whether at `path` is still just what was seen there `before`. What cannot be read or compared is no yes.
 pub fn is_still(path: &Path, before: &Seen) -> bool {
     let most = before.as_ref().map_or(0, |(_, bytes)| bytes.len() as u64);
@@ -327,30 +330,46 @@ pub(crate) fn replace(
     #[cfg(test)]
     cut_short::reached("to be looked at");
     // (Something else may hold it a little longer: another process, or the system itself. Only what was renamed is
-    // waited for, only as long as nothing has the name, and for a second at most.)
+    // waited for, only as long as nothing has the name, and for a second at most. Should this process be ended
+    // meanwhile, nothing else would say what was there: so that is written once more first, and where it cannot be,
+    // nothing is waited for.)
+    let is_hidden = || cfg!(unix) && ended.is_ok() && is_gone(path);
+    let again = || {
+        let there = if by == aside { Ok(()) } else { own_dir(aside) };
+        there.and_then(|()| write_temp(aside, path, data, mode))
+    };
+    let spare = is_hidden().then(again).and_then(Result::ok);
     let started = std::time::Instant::now();
-    while cfg!(unix) && ended.is_ok() && is_gone(path) && started.elapsed().as_secs() < 1 {
+    while spare.is_some() && is_hidden() && started.elapsed().as_secs() < 1 {
         #[cfg(test)]
         cut_short::waited();
         std::thread::sleep(A_MOMENT);
     }
     let now = seen(path, most);
+    let keep = |spare: &Temp| term::warn(&format!("{}: {KEPT}", spare.path.display()));
     let is_another = matches!(&now, Ok(Some((is, _))) if *is != temp.made);
     let error = match ended {
         // (Also where a failure was reported: a network can lose the answer.)
-        _ if temp.is_in_place(&now, data) => return Ok(true),
+        _ if temp.is_in_place(&now, data) => {
+            spare.iter().for_each(discard);
+            return Ok(true);
+        }
         // (What cannot be read is not called changed. And this one had the place: another file that
-        // has it now came later, from a writer that asks for no lock.)
-        Ok(()) if now.is_err() || is_another => return Ok(true),
+        // has it now came later, from a writer that asks for no lock. Whether that one knows of what
+        // was written here nobody can tell, so what was waited with stays.)
+        Ok(()) if now.is_err() || is_another => {
+            spare.iter().for_each(keep);
+            return Ok(true);
+        }
         Ok(()) => io::Error::other(CHANGED),
         Err(error) => error,
     };
     let why = match (&before, now) {
         (Ok(Some(before)), Ok(Some(now))) if *before == now => {
-            discard(&temp);
+            discard(spare.as_ref().unwrap_or(&temp));
             return Err(error);
         }
-        (_, Ok(None)) => "it is not there now",
+        (_, Ok(None)) => "it is not there now (look again first: it can still come up)",
         (Ok(_), Ok(Some(_))) => "what is there now is not what was there before",
         _ => "whether it is as it was before cannot be told",
     };
@@ -358,8 +377,7 @@ pub(crate) fn replace(
     let words = words.split(" (os error").next().unwrap_or(&words);
     // (Its name can be another file's by now, or nobody's, and there it may not be allowed to stay:
     // what it held is written once more, and only then it is removed.)
-    let there = if by == aside { Ok(()) } else { own_dir(aside) };
-    let new = match there.and_then(|()| write_temp(aside, path, data, mode)) {
+    let new = match spare.map_or_else(again, Ok) {
         Ok(again) => {
             discard(&temp);
             format!("kept: {}", again.path.display())

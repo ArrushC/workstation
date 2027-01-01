@@ -46,7 +46,8 @@
 //! No variable is the way past what `last_look` finds right before mise is started: an index
 //! whose replacement was interrupted, a home that is not known or whose path is not UTF-8 (mise
 //! would work with another directory), or copies of private files that an older ws kept where mise
-//! would deploy them. (Where the check could not run, nobody looked for those, which is said.)
+//! would deploy them. (Where the check could not run, those are looked for in the sources that mise
+//! names, or in all of the checkout where it names none. That one outside of it is not found then is said.)
 //!
 //! What lies between the marks of a block that mise edits into a file is not compared: an edit
 //! there is lost. Where such a block differs, "no local edit would be overwritten" is not said
@@ -409,10 +410,10 @@ fn last_look(backed_up: bool, seen: &[(PathBuf, fs::Fingerprint)]) -> Decision {
 fn couldnt_run(why: &str, no_backup: bool) -> Decision {
     if no_backup {
         warn(&format!(
-            "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so applying without it: a \
-             local edit the apply overwrites may not be recoverable, and private files may be deployed."
+            "wsa: the local-edit check couldn't run ({why}). WS_NO_BACKUP=1 is set, so it may go on without: a local \
+             edit it overwrites may not be recoverable, and private files from outside the checkout be deployed."
         ));
-        return last_look(false, &[]);
+        return last_look(false, &reconcile::sources(&[]));
     }
     err(&format!(
         "wsa: nothing applied: the local-edit check couldn't run ({why}). Without it, a local edit the apply \

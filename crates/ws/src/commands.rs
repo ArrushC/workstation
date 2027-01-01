@@ -4,21 +4,27 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use crate::core::{paths, process};
-use crate::dotfiles::store;
+use crate::core::process;
+use crate::dotfiles::{reconcile, store};
 
 /// `ws edit|diff|status|record` are `mise dot …`; `ws update` is this host's update task.
 /// Arguments pass through untouched, mise's output is the output, and its exit status is
 /// the exit status.
 ///
-/// `edit` and `record` write in the checkout (and `edit --apply` in the home), so neither is started while the baseline index is
-/// interrupted, but for their help and a preview. (`update` pulls first, and its apply is stopped
-/// by the hook before it.)
+/// `edit` and `record` write in the checkout (and `edit --apply` in the home), so neither is started while the
+/// baseline index is interrupted, but for their help and a preview. Nor is `edit --apply` where it would deploy copies
+/// of private files (`reconcile::discloses`): mise runs no hook then. They are looked for before the editor is opened,
+/// and not again. (`update` pulls first, and its apply is stopped by the hook before it.)
 pub fn delegated(command: &str, args: &[OsString]) -> ExitCode {
     let looks = |arg: &OsString| matches!(arg.to_str(), Some("-h" | "--help" | "-n" | "--dry-run"));
     let only_looks = args.iter().take_while(|arg| *arg != "--").any(looks);
     let changes = matches!(command, "edit" | "record") && !only_looks;
-    if changes && store::refuses("nothing was changed") {
+    // (mise takes `--apply=true` too.)
+    let applies = |arg: &OsString| arg.to_string_lossy().starts_with("--apply");
+    let (apply, asked): (Vec<_>, Vec<_>) = args.iter().cloned().partition(applies);
+    let so = "nothing was changed";
+    let discloses = || reconcile::discloses(&reconcile::sources(&asked), so);
+    if changes && (store::refuses(so) || !apply.is_empty() && discloses()) {
         return ExitCode::FAILURE;
     }
     let mise: &[&str] = match command {
@@ -30,8 +36,7 @@ pub fn delegated(command: &str, args: &[OsString]) -> ExitCode {
         "update" => &["run", "update"],
         other => unreachable!("not a delegated command: {other}"),
     };
-    // (mise would take a home whose path is not UTF-8 for another directory.)
-    let argv = match paths::home_string().and_then(|_| process::mise_argv(mise)) {
+    let argv = match process::mise_argv(mise) {
         Ok(argv) => argv,
         Err(error) => {
             eprintln!("ws: {error:#}");
